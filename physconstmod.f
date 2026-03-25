@@ -1,5 +1,13 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
       module physconstmod
 c     -------------------
       implicit none
@@ -15,7 +23,6 @@ c-- physical constants
       real*8,parameter :: pc_pi = 3.1415926535897932385d0
       real*8,parameter :: pc_pi2 = 2d0*pc_pi
       real*8,parameter :: pc_pi4 = 4d0*pc_pi
-      real*8,parameter :: pc_pi16 = 16d0*pc_pi
       real*8,parameter :: pc_pi43 = 4d0/3d0*pc_pi
 c
       real*8,parameter :: pc_c = 2.997924562d10 !cm/s
@@ -53,8 +60,8 @@ c
       contains
 c
 c
-c-- vectorized planck function
-      pure function planckv(wl,temp) result(b)
+c
+      pure function planck(wl,temp) result(b)
 c     ---------------------------------------
       implicit none
       real*8,intent(in) :: wl(:)
@@ -67,28 +74,10 @@ c     ---------------------------------------
       real*8,parameter :: c1 = 2d0*pc_h*pc_c**2
       real*8,parameter :: c2 = pc_h*pc_c/pc_kb
 c-- standard form
-c      b = wl
-c      b = 2*pc_h*pc_c**2/(b**5*(exp(pc_h*pc_c/(b*pc_kb*temp)) - 1d0)) !in erg/cm^2/s/cm/ster
+c     b = wl
+c     b = 2*pc_h*pc_c**2/(b**5*(exp(pc_h*pc_c/(b*pc_kb*temp)) - 1d0)) !in erg/cm^2/s/cm/ster
 c-- optimized form
       b = 1d0/(wl*temp)
-      b = c1*(temp*b)**5/(exp(c2*b) - 1d0)
-      end function planckv
-c
-c
-c
-      pure function planck(wl,temp) result(b)
-c      -------------------------------------
-      real*8,intent(in) :: wl,temp
-      real*8 :: b
-**************************************************
-* Planck function at tempertaure, temp in K and
-* wavelength, wl in cm
-**************************************************
-      real*8,parameter :: c1 = 2d0*pc_h*pc_c**2
-      real*8,parameter :: c2 = pc_h*pc_c/pc_kb
-c-- optimized form
-      b = 1d0/(wl*temp)
-      if(c2*b>=300d0) b = 300d0/c2 ! avoid overflow
       b = c1*(temp*b)**5/(exp(c2*b) - 1d0)
       end function planck
 c

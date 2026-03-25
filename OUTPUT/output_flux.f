@@ -1,10 +1,19 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
-      subroutine output_flux
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
+      subroutine output_flux(it)
 c     --------------------------
+      use timestepmod
       use fluxmod
-      use inputparmod, only:in_L_bol
       implicit none
+      integer,intent(in) :: it
 ************************************************************************
 * Write flux arrays to file.
 ************************************************************************
@@ -24,6 +33,13 @@ c-- body
        write(4,'(1p,100e12.4)') flx_om(:)
        close(4)
       endif
+c
+c-- scalars
+c==========
+      open(unit=4,file='output.flx_grid',status='old',position='append')
+      if(lfirst) write(4,*) tsp_tarr(1)  !beginning of first time step
+      write(4,*) tsp_tarr(it+1)  !end of time step
+      close(4)
 c
 c-- flux arrays
 c==============

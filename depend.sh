@@ -1,6 +1,6 @@
 #!/bin/bash
-#This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-#Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+#This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+#Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
 if [ $# != 0 ]; then
  files=$*
 else

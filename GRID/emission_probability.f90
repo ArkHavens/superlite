@@ -1,5 +1,13 @@
-!This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-!Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+! © 2023. Triad National Security, LLC. All rights reserved.
+! This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+! Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+! Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+! National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+! The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+! irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+! copies to the public, perform publicly and display publicly, and to permit others to do so.
+!This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+!Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
 subroutine emission_probability
 
   use miscmod
@@ -21,17 +29,20 @@ subroutine emission_probability
   t0 = t_time()
 
 !-- grouped volume emission probabilities:
+  if(in_opacanaltype=='pick') then
+     stop 'emission_probability: not implemented'
+     do l=grd_idd1,grd_idd1+grd_ndd-1
+        grd_emitprob(1,l) = in_suolpick1*grd_cap(1,l)
+        grd_emitprob(2,l) = (1d0 - in_suolpick1)*grd_cap(2,l)
+     enddo !l
+     return
+  endif
 
 !-- one group
   if(grp_ng==1) then
      if(grd_nepg>1) stop 'emis_prob: grp_ng=1 & grd_nepg>1'
-     if(in_nlte) then !NLTE
-       grd_emitprob(1,grd_idd1:grd_idd1+grd_ndd-1) = &
-            grd_capemitgrey(grd_idd1:grd_idd1+grd_ndd-1)
-     else !LTE
-       grd_emitprob(1,grd_idd1:grd_idd1+grd_ndd-1) = &
-            grd_capgrey(grd_idd1:grd_idd1+grd_ndd-1)
-     endif
+     grd_emitprob(1,grd_idd1:grd_idd1+grd_ndd-1) = &
+          grd_capgrey(grd_idd1:grd_idd1+grd_ndd-1)
      return
   endif
 
@@ -45,22 +56,13 @@ subroutine emission_probability
      do iep=1,grd_nep-1
         nepg = min(iep*grd_nepg,grp_ng) - ig + 1
         igp1 = ig + nepg - 1
-        if(in_nlte) then !NLTE
-          help = help + sum(specarr(ig:igp1)* &
-                            grd_capemit(ig:igp1,l))
-        else !LTE
-          help = help + sum(specarr(ig:igp1)*grd_cap(ig:igp1,l))
-        endif
+        help = help + sum(specarr(ig:igp1)*grd_cap(ig:igp1,l))
         grd_emitprob(iep,l) = help
         ig = igp1 + 1
      enddo !iep
-     if(in_nlte) then !NLTE
-       grd_emitprob(grd_nep,l)=grd_capemitgrey(l)
-     else !LTE
-       grd_emitprob(grd_nep,l)=grd_capgrey(l)
-     endif
+     grd_emitprob(grd_nep,l)=grd_capgrey(l)
   enddo !l
-
+  
   t1 = t_time()
   call timereg(t_emitp,t1-t0)
 

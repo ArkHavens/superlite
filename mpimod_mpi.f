@@ -1,5 +1,13 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
       module mpimod
 c     -------------
       implicit none
@@ -21,7 +29,7 @@ c
 c
 c
       subroutine bcast_permanent
-c     --------------------------
+c     --------------------------!{{{
       use inputparmod
       use inputstrmod
       use sourcemod
@@ -29,7 +37,6 @@ c     --------------------------
       use ffxsmod
       use bfxsmod
       use bbxsmod
-      use nltemod
       use gridmod
       use gasmod
       use groupmod
@@ -43,7 +50,6 @@ c     --------------------------
       integer :: i,n
       integer :: il,ii,ir,ic
       integer :: nx,ny,nz
-      integer :: ntemp
       logical,allocatable :: lsndvec(:)
       integer,allocatable :: isndvec(:)
       real*8,allocatable :: sndvec(:)
@@ -97,38 +103,44 @@ c-- everything else
 c==================
 c-- broadcast constants
 c-- logical
-      n = 4
+      n = 5
       allocate(lsndvec(n))
-      if(lmpi0) lsndvec = [str_lvol,str_lye,str_lradtemp,
-     &                     str_llum]
+      if(lmpi0) lsndvec = [str_lvoid,str_ltemp,str_lye,str_lcap,
+     & str_ldynfr]
       call mpi_bcast(lsndvec,n,MPI_LOGICAL,
      &  impi0,MPI_COMM_WORLD,ierr)
 c-- copy back
-      str_lvol = lsndvec(1)
-      str_lye = lsndvec(2)
-      str_lradtemp = lsndvec(3)
-      str_llum = lsndvec(4)
+      str_lvoid = lsndvec(1)
+      str_ltemp = lsndvec(2)
+      str_lye = lsndvec(3)
+      str_lcap = lsndvec(4)
+      str_ldynfr = lsndvec(5)
       deallocate(lsndvec)
 c
 c-- integer
-      n = 8
+      n = 5
       allocate(isndvec(n))
-      if(lmpi0) ntemp = size(zeta_temp)
       if(lmpi0) isndvec = [ion_nion,ion_iionmax,bb_nline,
-     &  nlte_nelem,nlte_nspecies,ntemp,str_nc,str_nabund]
+     &  str_nc,str_nabund]
       call mpi_bcast(isndvec,n,MPI_INTEGER,
      &  impi0,MPI_COMM_WORLD,ierr)
 c-- copy back
-      ion_nion       = isndvec(1)
-      ion_iionmax    = isndvec(2)
-      bb_nline       = isndvec(3)
-      nlte_nelem     = isndvec(4)
-      nlte_nspecies  = isndvec(5)
-      ntemp          = isndvec(6)
-      str_nc         = isndvec(7)
-      str_nabund     = isndvec(8)
+      ion_nion     = isndvec(1)
+      ion_iionmax  = isndvec(2)
+      bb_nline     = isndvec(3)
+      str_nc       = isndvec(4)
+      str_nabund   = isndvec(5)
       deallocate(isndvec)
-
+cc
+cc-- real*8
+c      n = 1
+c      allocate(sndvec(n))
+c      if(lmpi0) sndvec = [dummy]
+c      call mpi_bcast(sndvec,n,MPI_REAL8,
+c     &  impi0,MPI_COMM_WORLD,ierr)
+cc-- copy back
+c      dummy        = sndvec(1)
+c      deallocate(sndvec)
 c
 c-- dimenstions
       nx = in_ndim(1)
@@ -142,9 +154,6 @@ c-- allocate all arrays. These are deallocated in dealloc_all.f
        allocate(str_xleft(nx+1))
        allocate(str_yleft(ny+1))
        allocate(str_zleft(nz+1))
-       allocate(str_vxleft(nx+1))
-       allocate(str_vyleft(ny+1))
-       allocate(str_vzleft(nz+1))
        allocate(str_idcell(str_nc))
        if(str_nabund>0) allocate(str_iabund(str_nabund))
       endif
@@ -155,12 +164,6 @@ c-- inputstr
       call mpi_bcast(str_yleft,ny+1,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
       call mpi_bcast(str_zleft,nz+1,MPI_REAL8,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      call mpi_bcast(str_vxleft,nx+1,MPI_REAL8,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      call mpi_bcast(str_vyleft,ny+1,MPI_REAL8,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      call mpi_bcast(str_vzleft,nz+1,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
       call mpi_bcast(str_idcell,str_nc,MPI_INTEGER,
      &  impi0,MPI_COMM_WORLD,ierr)
@@ -185,21 +188,22 @@ c-- free-free
       call mpi_bcast(ff_gff,ff_nu*ff_ngg,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
 c
-      call bcast_ions
-      if(in_nlte) call bcast_nlte
+c-- only bcast ion structure when using physical EOS
+      if (.not.in_noeos) then
+        call bcast_ions
+      endif
 c
 c
       contains
 c
       subroutine bcast_ions
-c     ---------------------
+c     ---------------------!{{{
       implicit none
 ************************************************************************
 * broadcast the ions data structure
 ************************************************************************
       integer :: ii,iz,iion,n
-      real*8 :: vec(11000)
-      logical :: vecl(11000)
+      real*8 :: vec(1000)
       integer :: nion(gas_nelem)
       integer :: nlev(ion_nion)
       real*8 :: e(ion_nion)
@@ -225,9 +229,8 @@ c-- bcast shape info and allocate
       call mpi_bcast(nlev,ion_nion,MPI_INTEGER,
      &  impi0,MPI_COMM_WORLD,ierr)
 c-- allocate structure
-      if(impi/=impi0) then
-        call ions_alloc_el(gas_nelem,nion,ion_nion,nlev,ntemp)
-      endif
+      if(impi/=impi0) call ions_alloc_el(gas_nelem,nion,ion_nion,nlev)
+c
 c-- fill structure
       call mpi_bcast(e,ion_nion,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
@@ -248,262 +251,19 @@ c-- glev
         call mpi_bcast(vec(1),n,MPI_REAL8,
      &    impi0,MPI_COMM_WORLD,ierr)
         if(impi/=impi0) ion_el(iz)%i(ii)%glev = vec(:n)
-c-- meta !nebular approximation
-        if(lmpi0) vecl(:n) = ion_el(iz)%i(ii)%meta
-        call mpi_bcast(vecl(1),n,MPI_LOGICAL,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) ion_el(iz)%i(ii)%meta = vecl(:n)
-c-- zval !nebular approximation
-        if(lmpi0) vec(:ntemp) = ion_el(iz)%i(ii)%zval
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) ion_el(iz)%i(ii)%zval = vec(:n)
        enddo !ii
       enddo !iz
-c-- temperature array for zeta values !nebular approximation
-      call mpi_bcast(zeta_temp,ntemp,MPI_REAL8,
-     &   impi0,MPI_COMM_WORLD,ierr)
 c-- sanity check
       if(iion/=ion_nion) stop "bcast_perm: ion_nion problem"
-c
+c!}}}
       end subroutine bcast_ions
-
-      subroutine bcast_nlte
-      implicit none
-************************************************************************
-* broadcast the nlte data structure
-************************************************************************
-      integer :: ii,iz,isp,n
-      real*8 :: vec(10000)
-      real :: vec1(10000)
-      integer :: vecn(10000)
-      integer :: nlin(nlte_nspecies),nlev1(nlte_nspecies) ! currently 1 species - h1
-      integer :: coll_nlin(nlte_nspecies) ! currently 1 species - h1
-
-c-- evaluate shape info
-      if(lmpi0) then
-c-- count nlte species
-       isp = 0
-       do iz=1,nlte_nelem
-        do ii=1,iz
-         isp = isp + 1
-         nlev1(isp) = nlte_data(iz)%i(ii)%nlev
-         nlin(isp) = nlte_data(iz)%i(ii)%nlin
-         coll_nlin(isp) = nlte_data(iz)%i(ii)%coll_nlin
-        enddo !ii
-       enddo !iz
-c-- sanity check
-       if(isp/=nlte_nspecies) stop "bcast_nlte: nlte_nspecies problem"
-      endif !lmpi0
-c-- broadcast shape info and allocate
-      call mpi_bcast(nlev1,nlte_nspecies,MPI_INTEGER,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      call mpi_bcast(nlin,nlte_nspecies,MPI_INTEGER,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      call mpi_bcast(coll_nlin,nlte_nspecies,MPI_INTEGER,
-     &  impi0,MPI_COMM_WORLD,ierr)
-c-- allocate structure
-      if(impi/=impi0) then
-       call nlte_alloc_data(nlte_nelem,nlte_nspecies,nlev1,nlin,
-     &   coll_nlin)
-      endif
-c-- fill structure
-      isp = 0
-      do iz=1,nlte_nelem
-       do ii=1,iz
-        isp = isp + 1
-c-- level data
-        n = nlev1(isp)
-c-- chilev
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%chilev
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%chilev = vec(:n)
-c-- levid
-        if(lmpi0) vecn(:n) = nlte_data(iz)%i(ii)%levid
-        call mpi_bcast(vecn(1),n,MPI_INTEGER,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%levid = vecn(:n)
-c-- glev
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%glev
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%glev = vec(:n)
-c-- nplev
-        if(lmpi0) vecn(:n) = nlte_data(iz)%i(ii)%nplev
-        call mpi_bcast(vecn(1),n,MPI_INTEGER,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%nplev = vecn(:n)
-c-- radiative line data
-        n = nlin(isp)
-c-- wl0
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%wl0
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%wl0 = vec(:n)
-c-- f
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%f
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%f = vec(:n)
-c-- gl
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%gl
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%gl = vec(:n)
-c-- gu
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%gu
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%gu = vec(:n)
-c-- llw
-        if(lmpi0) vecn(:n) = nlte_data(iz)%i(ii)%llw
-        call mpi_bcast(vecn(1),n,MPI_INTEGER,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%llw = vecn(:n)
-c-- lup
-        if(lmpi0) vecn(:n) = nlte_data(iz)%i(ii)%lup
-        call mpi_bcast(vecn(1),n,MPI_INTEGER,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%lup = vecn(:n)
-c-- Aul
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%Aul
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%Aul = vec(:n)
-c-- Bul
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%Bul
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%Bul = vec(:n)
-c-- Blu
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%Blu
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%Blu = vec(:n)
-c-- qlu
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%qlu
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%qlu = vec(:n)
-c-- EIE line data
-        n = coll_nlin(isp)
-c-- llw
-        if(lmpi0) vecn(:n) = nlte_data(iz)%i(ii)%llw_coll
-        call mpi_bcast(vecn(1),n,MPI_INTEGER,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%llw_coll = vecn(:n)
-c-- lup
-        if(lmpi0) vecn(:n) = nlte_data(iz)%i(ii)%lup_coll
-        call mpi_bcast(vecn(1),n,MPI_INTEGER,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%lup_coll = vecn(:n)
-c-- Fit coefficients
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C0
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C0 = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C1
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C1 = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C2
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C2 = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C3
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C3 = vec(:n)
-c-- pre-factor coefficient
-        if(lmpi0) vec1(:n) = nlte_data(iz)%i(ii)%n_coll
-        call mpi_bcast(vec1(1),n,MPI_REAL,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%n_coll = vec1(:n)
-c-- transition energy
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%delE
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%delE = vec(:n)
-c-- PI & RR transition data
-        n = nlev1(isp)
-c-- level
-        if(lmpi0) vecn(:n) = nlte_data(iz)%i(ii)%lev_PI
-        call mpi_bcast(vecn(1),n,MPI_INTEGER,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%lev_PI = vecn(:n)
-c-- Fit coefficients for PI
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C0_PI
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C0_PI = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C1_PI
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C1_PI = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C2_PI
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C2_PI = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C3_PI
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C3_PI = vec(:n)
-c-- pre-factor coefficient for PI
-        if(lmpi0) vec1(:n) = nlte_data(iz)%i(ii)%n_PI
-        call mpi_bcast(vec1(1),n,MPI_REAL,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%n_PI = vec1(:n)
-c-- Fit coefficients for RR
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C0_RR
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C0_RR = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C1_RR
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C1_RR = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C2_RR
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C2_RR = vec(:n)
-c
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%C3_RR
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%C3_RR = vec(:n)
-c-- pre-factor coefficient for RR
-        if(lmpi0) vec1(:n) = nlte_data(iz)%i(ii)%n_RR
-        call mpi_bcast(vec1(1),n,MPI_REAL,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%n_PI = vec1(:n)
-c-- transition energy for RR/PI
-        if(lmpi0) vec(:n) = nlte_data(iz)%i(ii)%delE_PI
-        call mpi_bcast(vec(1),n,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-        if(impi/=impi0) nlte_data(iz)%i(ii)%delE_PI = vec(:n)
-       enddo !ii
-      enddo !iz
-c-- sanity check
-       if(isp/=nlte_nspecies) stop "bcast_nltem: nlte_nspecies problem"
-c
-      end subroutine bcast_nlte
-c
-c
+c!}}}
       end subroutine bcast_permanent
 c
 c
 c
       subroutine scatter_inputstruct(ndim,icell1,ncell)
-c     -------------------------------------------------
+c     -------------------------------------------------!{{{
       use inputstrmod
       use gasmod
       implicit none
@@ -540,15 +300,6 @@ c-- allocate domain decomposed and domain compressed
      &  str_massdd,ncell,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
 c
-c -- volume
-      if(str_lvol) then
-        if(impi/=impi0) allocate(str_voldc(str_nc))
-        allocate(str_voldd(ncell))
-        call mpi_scatterv(str_voldc,counts,displs,MPI_REAL8,
-     &    str_voldd,ncell,MPI_REAL8,
-     &    impi0,MPI_COMM_WORLD,ierr)
-      endif
-c
 c-- mass fractions if available
       if(str_nabund>0) then
        if(impi/=impi0) allocate(str_massfrdc(str_nabund,str_nc))
@@ -559,28 +310,12 @@ c-- mass fractions if available
      &   impi0,MPI_COMM_WORLD,ierr)
       endif
 c
-c-- gas temperature structure
-!      if(str_ltemp) then
+c-- gas temperature structure if available
+      if(str_ltemp) then
        if(impi/=impi0) allocate(str_tempdc(str_nc))
        allocate(str_tempdd(ncell))
        call mpi_scatterv(str_tempdc,counts,displs,MPI_REAL8,
      &  str_tempdd,ncell,MPI_REAL8,
-     &  impi0,MPI_COMM_WORLD,ierr)
-!      endif
-c-- radiation temperature structure if available
-      if(str_lradtemp) then
-       if(impi/=impi0) allocate(str_radtempdc(str_nc))
-       allocate(str_radtempdd(ncell))
-       call mpi_scatterv(str_radtempdc,counts,displs,MPI_REAL8,
-     &  str_radtempdd,ncell,MPI_REAL8,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      endif
-c-- luminosity structure if available
-      if(str_llum) then
-       if(impi/=impi0) allocate(str_lumdc(str_nc))
-       allocate(str_lumdd(ncell))
-       call mpi_scatterv(str_lumdc,counts,displs,MPI_REAL8,
-     &  str_lumdd,ncell,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
       endif
 c-- ye structure if available
@@ -591,58 +326,180 @@ c-- ye structure if available
      &  str_yedd,ncell,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
       endif
-
+c-- capcoef structure if available
+      if(str_lcap) then
+       if(impi/=impi0) allocate(str_capdc(str_nc))
+       allocate(str_capdd(ncell))
+       call mpi_scatterv(str_capdc,counts,displs,MPI_REAL8,
+     &  str_capdd,ncell,MPI_REAL8,
+     &  impi0,MPI_COMM_WORLD,ierr)
+      endif
+c-- dynfr (dynamical ejecta fraction) structure if available
+      if(str_ldynfr) then
+       if(impi/=impi0) allocate(str_dynfrdc(str_nc))
+       allocate(str_dynfrdd(ncell))
+       call mpi_scatterv(str_dynfrdc,counts,displs,MPI_REAL8,
+     &  str_dynfrdd,ncell,MPI_REAL8,
+     &  impi0,MPI_COMM_WORLD,ierr)
+      endif
+!}}}
       end subroutine scatter_inputstruct
 c
 c
 c
-      subroutine allgather_gridvolume
+      subroutine bcast_tbxs(ng)
+c     -------------------------
+      use tbxsmod,ntemp=>tb_ntemp,nrho=>tb_nrho,nelem=>tb_nelem
+      use elemdatamod, only: elem_neldata
+      use inputstrmod, only: str_nabund,str_iabund
+      implicit none
+      integer, intent(in) :: ng
+************************************************************************
+* broadcast Fontes permanent opacity table
+************************************************************************
+      integer :: n,ielem
+c
+c-- sanity checks
+      if(str_nabund<=0) stop 'bcast_tbxs: str_nabund<=0'
+c
+      if(impi/=impi0) then
+        do ielem=1,elem_neldata
+          if(any(str_iabund==ielem)) nelem=nelem+1
+        enddo
+        if(nelem<=0) stop 'bcast_tbxs: nelem<=0'
+        allocate(tb_ielem(nelem))
+        allocate(tb_sig(ntemp,nrho,nelem))
+        allocate(tb_cap(ng,ntemp,nrho,nelem))
+      endif
+c-- ielem
+      call mpi_bcast(tb_ielem,nelem,MPI_INTEGER,
+     &   impi0,MPI_COMM_WORLD,ierr)
+c-- temp
+      call mpi_bcast(tb_temp,ntemp,MPI_REAL8,
+     &   impi0,MPI_COMM_WORLD,ierr)
+c-- rho
+      call mpi_bcast(tb_rho,nrho,MPI_REAL8,
+     &   impi0,MPI_COMM_WORLD,ierr)
+c-- sig
+      n=ntemp*nrho*nelem
+      call mpi_bcast(tb_sig,n,MPI_REAL8,
+     &   impi0,MPI_COMM_WORLD,ierr)
+c-- cap
+      n=ng*ntemp*nrho*nelem
+      call mpi_bcast(tb_cap,n,MPI_REAL,
+     &   impi0,MPI_COMM_WORLD,ierr)
+c
+      end subroutine bcast_tbxs
+c
+c
+c
+      subroutine bcast_tbsrc
+c     ----------------------
+      use tbsrcmod
+      implicit none
+************************************************************************
+* broadcast Korobkin source (heating rate) tables
+************************************************************************
+      integer :: n
+      integer,allocatable :: isndvec(:)
+
+c-- broadcast number of source time steps
+      n = 2
+      allocate(isndvec(n))
+      if(lmpi0) isndvec = [tbs_ntdyn,tbs_ntwnd]
+      call mpi_bcast(isndvec,n,MPI_INTEGER,
+     &  impi0,MPI_COMM_WORLD,ierr)
+c-- copy back
+      tbs_ntdyn = isndvec(1)
+      tbs_ntwnd = isndvec(2)
+      deallocate(isndvec)
+c-- sanity check
+      if(tbs_ntdyn<=0 .and. tbs_ntwnd<=0)
+     &   stop 'bcast_tbsrc: ntdyn <= 0 & ntwnd <=0'
+c
+c-- broadcast thermalization options
+      n = tbs_ncol-3
+      call mpi_bcast(tbs_dynopt,n,MPI_INTEGER,impi0,MPI_COMM_WORLD,ierr)
+      call mpi_bcast(tbs_wndopt,n,MPI_INTEGER,impi0,MPI_COMM_WORLD,ierr)
+      call mpi_bcast(tbs_dynpars,n,MPI_REAL8,impi0,MPI_COMM_WORLD,ierr)
+      call mpi_bcast(tbs_wndpars,n,MPI_REAL8,impi0,MPI_COMM_WORLD,ierr)
+c
+c-- allocate source arrays
+      if(impi/=impi0) then
+        allocate(tbs_dynhr(tbs_ncol,tbs_ntdyn))
+        allocate(tbs_wndhr(tbs_ncol,tbs_ntwnd))
+      endif
+c-- broadcast dynamical ejecta source
+      if(tbs_ntdyn > 0) then
+        n = tbs_ncol*tbs_ntdyn
+        call mpi_bcast(tbs_dynhr,n,MPI_REAL8,impi0,MPI_COMM_WORLD,ierr)
+      endif
+c-- broadcast wind source
+      if(tbs_ntwnd > 0) then
+        n = tbs_ncol*tbs_ntwnd
+        call mpi_bcast(tbs_wndhr,n,MPI_REAL8,impi0,MPI_COMM_WORLD,ierr)
+      endif
+      end subroutine bcast_tbsrc
+c
+c
+c
+      subroutine allgather_initialrad
 c     -------------------------------
       use gridmod
       use gasmod
       implicit none
 ************************************************************************
-* gather gas_vol to grd_vol
+* gather initial gas_eraddens to grd_evolinit
 ************************************************************************
-      call mpi_allgatherv(gas_vol,gas_ncell,MPI_REAL8,
-     &  grd_vol,counts,displs,MPI_REAL8,
+      call mpi_allgatherv(gas_eraddens,gas_ncell,MPI_REAL8,
+     &  grd_evolinit,counts,displs,MPI_REAL8,
      &  MPI_COMM_WORLD,ierr)
-      end subroutine allgather_gridvolume
+      end subroutine allgather_initialrad
 c
 c
-      subroutine allgather_jrad
-      use gridmod
-      use gasmod
-      use groupmod
-      implicit none
-************************************************************************
-* gather initial gas_jrad to grd_jrad
-************************************************************************
-      call mpi_allgatherv(gas_jrad,grp_ng*gas_ncell,MPI_REAL8,
-     &  grd_jrad,grp_ng*counts,grp_ng*displs,MPI_REAL8,
-     &  MPI_COMM_WORLD,ierr)
-      end subroutine allgather_jrad
-c
-c
-      subroutine allgather_radtemp
-c     -------------------------------
+      subroutine allgather_gammacap
+c     -----------------------------!{{{
       use gridmod
       use gasmod
       implicit none
 ************************************************************************
-* gather initial gas_radtemp to grd_radtemp
+* gather gas_capgam to grd_capgam
 ************************************************************************
-      call mpi_allgatherv(gas_radtemp,gas_ncell,MPI_REAL8,
-     &  grd_radtemp,counts,displs,MPI_REAL8,
+      call mpi_allgatherv(gas_emitex,gas_ncell,MPI_REAL8,
+     &  grd_emitex,counts,displs,MPI_REAL8,
      &  MPI_COMM_WORLD,ierr)
-      call mpi_allgatherv(gas_lum,gas_ncell,MPI_REAL8,
-     &  grd_lum,counts,displs,MPI_REAL8,
+      call mpi_allgatherv(gas_capgam,gas_ncell,MPI_REAL8,
+     &  grd_capgam,counts,displs,MPI_REAL8,
+     &  MPI_COMM_WORLD,ierr)!}}}
+      end subroutine allgather_gammacap
+c
+c
+      subroutine allreduce_gammaenergy
+c     ------------------------------------!{{{
+      use gridmod,nx=>grd_nx,ny=>grd_ny,nz=>grd_nz
+      use timingmod
+      implicit none
+************************************************************************
+* Broadcast the data that changes with time/temperature.
+************************************************************************
+      real*8 :: snd(2,grd_ncell)
+      real*8 :: t0,t1
+c
+      call mpi_barrier(MPI_COMM_WORLD,ierr)
+      t0 = t_time()
+c
+      snd = grd_tally
+      call mpi_allreduce(snd,grd_tally,2*grd_ncell,MPI_REAL8,MPI_SUM,
      &  MPI_COMM_WORLD,ierr)
-      end subroutine allgather_radtemp
+c
+      t1 = t_time()
+      call timereg(t_mpimisc, t1-t0)
+c!}}}
+      end subroutine allreduce_gammaenergy
 c
 c
       subroutine bcast_nonpermanent
-c     -----------------------------
+c     -----------------------------!{{{
       use gridmod
       use gasmod
       use groupmod
@@ -668,25 +525,18 @@ c-- gather
       call mpi_allgatherv(sndgas,gas_ncell,MPI_REAL8,
      &  grd_tempinv,counts,displs,MPI_REAL8,
      &  MPI_COMM_WORLD,ierr)
+      call mpi_allgatherv(gas_fcoef,gas_ncell,MPI_REAL8,
+     &  grd_fcoef,counts,displs,MPI_REAL8,
+     &  MPI_COMM_WORLD,ierr)
       call mpi_allgatherv(gas_capgrey,gas_ncell,MPI_REAL8,
      &  grd_capgrey,counts,displs,MPI_REAL8,
-     &  MPI_COMM_WORLD,ierr)
-      call mpi_allgatherv(gas_capemitgrey,gas_ncell,MPI_REAL8,
-     &  grd_capemitgrey,counts,displs,MPI_REAL8,
-     &  MPI_COMM_WORLD,ierr)
-      call mpi_allgatherv(gas_capross,gas_ncell,MPI_REAL8,
-     &  grd_capross,counts,displs,MPI_REAL8,
-     &  MPI_COMM_WORLD,ierr)
-c
-      call mpi_allgatherv(gas_natom,gas_ncell,MPI_REAL8,
-     &  grd_natom,counts,displs,MPI_REAL8,
-     &  MPI_COMM_WORLD,ierr)
-      call mpi_allgatherv(gas_nelec,gas_ncell,MPI_REAL8,
-     &  grd_nelec,counts,displs,MPI_REAL8,
      &  MPI_COMM_WORLD,ierr)
 c
       call mpi_allgatherv(gas_emit,gas_ncell,MPI_REAL8,
      &  grd_emit,counts,displs,MPI_REAL8,
+     &  MPI_COMM_WORLD,ierr)
+      call mpi_allgatherv(gas_emitex,gas_ncell,MPI_REAL8,
+     &  grd_emitex,counts,displs,MPI_REAL8,
      &  MPI_COMM_WORLD,ierr)
 c
       call mpi_allgatherv(gas_sig,gas_ncell,MPI_REAL8,
@@ -694,20 +544,6 @@ c
      &  MPI_COMM_WORLD,ierr)
       call mpi_allgatherv(gas_cap,grp_ng*gas_ncell,MPI_REAL,
      &  grd_cap,grp_ng*counts,grp_ng*displs,MPI_REAL,
-     &  MPI_COMM_WORLD,ierr)
-      call mpi_allgatherv(gas_capemit,grp_ng*gas_ncell,MPI_REAL,
-     &  grd_capemit,grp_ng*counts,grp_ng*displs,MPI_REAL,
-     &  MPI_COMM_WORLD,ierr)
-      call mpi_allgatherv(gas_emiss,grp_ng*gas_ncell,MPI_REAL,
-     &  grd_emiss,grp_ng*counts,grp_ng*displs,MPI_REAL,
-     &  MPI_COMM_WORLD,ierr)
-c
-      call mpi_allgatherv(gas_jrad,grp_ng*gas_ncell,MPI_REAL8,
-     &  grd_jrad,grp_ng*counts,grp_ng*displs,MPI_REAL8,
-     &  MPI_COMM_WORLD,ierr)
-c
-      call mpi_allgatherv(gas_lum,gas_ncell,MPI_REAL8,
-     &  grd_lum,counts,displs,MPI_REAL8,
      &  MPI_COMM_WORLD,ierr)
 c
 c-- broadcast
@@ -722,19 +558,19 @@ c-- allreduce
       endif
 c
 c-- allgather
-      nvacant = int(count(prt_isvacant), 8)!count returns the same type as prt_isvacant
+      nvacant = int(count(prt_isvacant), 8)
       call mpi_allgather(nvacant,1,MPI_INTEGER8,
      &  src_nvacantall,1,MPI_INTEGER8,
      &  MPI_COMM_WORLD,ierr)
 c
       t1 = t_time()
       call timereg(t_mpibcast, t1-t0)
-c
+c!}}}
       end subroutine bcast_nonpermanent
 c
 c
       subroutine allgather_leakage
-c     ------------------------------------------
+c     ------------------------------------------!{{{
       use gridmod
       use timingmod
       implicit none
@@ -746,10 +582,10 @@ c
       call mpi_barrier(MPI_COMM_WORLD,ierr)
       t0 = t_time()
 c
-      allocate(snd(10,grd_ndd))
+      allocate(snd(9,grd_ndd))
       snd = grd_opaclump(:,grd_idd1:grd_idd1+grd_ndd-1)
-      call mpi_allgatherv(snd,11*grd_ndd,MPI_REAL8,
-     &  grd_opaclump,11*counts,11*displs,MPI_REAL8,
+      call mpi_allgatherv(snd,10*grd_ndd,MPI_REAL8,
+     &  grd_opaclump,10*counts,10*displs,MPI_REAL8,
      &  MPI_COMM_WORLD,ierr)
       deallocate(snd)
 c
@@ -763,13 +599,13 @@ c
 c
       t1 = t_time()
       call timereg(t_mpimisc, t1-t0)
-c
+c!}}}
       end subroutine allgather_leakage
 c
 c
 c
       subroutine reduce_gridtally
-c     -----------------------
+c     -----------------------!{{{
       use gridmod,nx=>grd_nx,ny=>grd_ny,nz=>grd_nz
       use gasmod
       use timingmod
@@ -781,33 +617,69 @@ c     -----------------------
 * temperature correction.
 ************************************************************************
       integer :: n
+      integer :: isnd2f(flx_nmu,flx_nom)
+      real*8 :: snd2f(flx_nmu,flx_nom)
       integer,allocatable :: isnd(:)
       real*8,allocatable :: snd(:)
+      real*8,allocatable :: snd2(:,:)
       real*8 :: help
       real*8 :: t0,t1
 c
       call mpi_barrier(MPI_COMM_WORLD,ierr)
       t0 = t_time()
 c
+c-- flux dim==2
+      n = flx_nmu*flx_nom
+      isnd2f = flx_gamlumnum
+      call mpi_reduce(isnd2f,flx_gamlumnum,n,MPI_INTEGER,MPI_SUM,
+     &  impi0,MPI_COMM_WORLD,ierr)
+c
+      snd2f = flx_gamluminos
+      call mpi_reduce(snd2f,flx_gamluminos,n,MPI_REAL8,MPI_SUM,
+     &  impi0,MPI_COMM_WORLD,ierr)
+c
+      snd2f = flx_gamlumdev
+      call mpi_reduce(snd2f,flx_gamlumdev,n,MPI_REAL8,MPI_SUM,
+     &  impi0,MPI_COMM_WORLD,ierr)
+c
+      snd2f = flx_gamlumtime
+      call mpi_reduce(snd2f,flx_gamlumtime,n,MPI_REAL8,MPI_SUM,
+     &  impi0,MPI_COMM_WORLD,ierr)
+c
 c-- dim==3
       allocate(isnd(grd_ncell))
       n = grd_ncell
+      isnd = grd_numcensimc
+      call mpi_reduce(isnd,grd_numcensimc,n,MPI_INTEGER,MPI_SUM,
+     &  impi0,MPI_COMM_WORLD,ierr)
+c
+      isnd = grd_numcensddmc
+      call mpi_reduce(isnd,grd_numcensddmc,n,MPI_INTEGER,MPI_SUM,
+     &  impi0,MPI_COMM_WORLD,ierr)
 c
       isnd = grd_methodswap
       call mpi_reduce(isnd,grd_methodswap,n,MPI_INTEGER,MPI_SUM,
      &  impi0,MPI_COMM_WORLD,ierr)
       deallocate(isnd)
 c
-      allocate(snd(grd_ncell))
-      snd = grd_tally
-      call mpi_reduce(snd,grd_tally,n,MPI_REAL8,MPI_SUM,
+      allocate(snd2(2,grd_ncell))
+      snd2 = grd_tally
+      call mpi_reduce(snd2,grd_tally,2*n,MPI_REAL8,MPI_SUM,
      &  impi0,MPI_COMM_WORLD,ierr)
-      deallocate(snd)
+      deallocate(snd2)
 c
+c-- bcast
+      call mpi_bcast(src_nflux,1,MPI_INTEGER,
+     &  impi0,MPI_COMM_WORLD,ierr)
 c
 c-- scatter
+      allocate(snd(grd_ncell))
+      snd = grd_tally(1,:)
+      call mpi_scatterv(snd,counts,displs,MPI_REAL8,
+     &  gas_edep,gas_ncell,MPI_REAL8,
+     &  impi0,MPI_COMM_WORLD,ierr)
 c
-      snd = grd_tally(:)
+      snd = grd_tally(2,:)
       call mpi_scatterv(snd,counts,displs,MPI_REAL8,
      &  gas_eraddens,gas_ncell,MPI_REAL8,
      &  impi0,MPI_COMM_WORLD,ierr)
@@ -826,100 +698,8 @@ c-- timing statistics
 c
       t1 = t_time()
       call timereg(t_mpireduc, t1-t0)
-c
+c!}}}
       end subroutine reduce_gridtally
-c
-c
-c
-      subroutine allreduce_jrad
-c     -----------------------
-      use gridmod
-      use groupmod
-      use timingmod
-      implicit none
-************************************************************************
-* Reduce the results from particle_advance for radiation intensity
-************************************************************************
-      integer :: n
-      real*8,allocatable :: snd2(:,:)
-      real*8 :: t0,t1
-c
-      call mpi_barrier(MPI_COMM_WORLD,ierr)
-      t0 = t_time()
-c
-      allocate(snd2(grp_ng,grd_ncell))
-      n=grp_ng*grd_ncell
-      snd2 = grd_jrad
-      call mpi_allreduce(snd2,grd_jrad,n,MPI_REAL8,MPI_SUM,
-     &  MPI_COMM_WORLD,ierr)
-      deallocate(snd2)
-c
-      t1 = t_time()
-      call timereg(t_mpireduc, t1-t0)
-c
-      end subroutine allreduce_jrad
-c
-c
-c
-      subroutine scatter_jrad
-      use gridmod
-      use groupmod
-      use gasmod
-      use timingmod
-      implicit none
-************************************************************************
-* scatter the results for radiation intensity to all ranks
-************************************************************************
-      integer :: n
-      real*8,allocatable :: snd(:),snd2(:,:)
-      real*8 :: t0,t1
-c
-      call mpi_barrier(MPI_COMM_WORLD,ierr)
-      t0 = t_time()
-c
-      allocate(snd(grd_ncell),snd2(grp_ng,grd_ncell))
-      n=grp_ng
-c
-      snd = grd_radtemp
-      call mpi_scatterv(snd,counts,displs,MPI_REAL8,
-     &  gas_radtemp,gas_ncell,MPI_REAL8,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      snd2 = grd_jrad
-      call mpi_scatterv(snd2,n*counts,n*displs,MPI_REAL8,
-     &  gas_jrad,n*gas_ncell,MPI_REAL8,
-     &  impi0,MPI_COMM_WORLD,ierr)
-      deallocate(snd,snd2)
-c
-      t1 = t_time()
-      call timereg(t_mpireduc, t1-t0)
-      end subroutine scatter_jrad
-c
-c
-c
-      subroutine reduce_srctally
-c     ---------------------------
-      use gridmod
-      use groupmod
-      use sourcemod
-      implicit none
-************************************************************************
-* Reduce flux arrays for output
-************************************************************************
-      integer :: n
-      integer :: isnd2f(grd_ncell,grp_ng)
-      real*8 :: snd2f(grd_ncell,grp_ng)
-c
-c-- flux dim==3
-      n = grd_ncell*grp_ng
-      isnd2f = src_number
-      call mpi_reduce(isnd2f,src_number,n,MPI_INTEGER,MPI_SUM,
-     &  impi0,MPI_COMM_WORLD,ierr)
-c
-      snd2f = src_energy
-      call mpi_reduce(snd2f,src_energy,n,MPI_REAL8,MPI_SUM,
-     &  impi0,MPI_COMM_WORLD,ierr)
-c
-      end subroutine reduce_srctally
 c
 c
 c
@@ -952,8 +732,8 @@ c
 c
 c
 c
-      subroutine reduce_totals
-c     -------------------------------------
+      subroutine reduce_gastemp
+c     -------------------------------------!{{{
       use gridmod
       use totalsmod
       use gasmod
@@ -964,27 +744,46 @@ c     -------------------------------------
 ************************************************************************
       integer :: n
       real*8,allocatable :: sndvec(:),rcvvec(:)
+      real*8 :: sndgas(gas_ncell)
       real*8 :: t0,t1
 c
       call mpi_barrier(MPI_COMM_WORLD,ierr)
       t0 = t_time()
 c
+      sndgas = 1d0/gas_temp
+      call mpi_gatherv(sndgas,gas_ncell,MPI_REAL8,
+     &   grd_tempinv,counts,displs,MPI_REAL8,
+     &   impi0,MPI_COMM_WORLD,ierr)
+c
 c-- dim==0
-      n = 4
+      n = 12
       allocate(sndvec(n))
       allocate(rcvvec(n))
-      sndvec = [tot_eout,tot_evelo,tot_sflux]
+      sndvec = [
+     &  tot_erad,tot_eout,tot_eext,tot_evelo,tot_emat,tot_eext0,
+     &  tot_sthermal,tot_smanufac,tot_sdecaygamma,tot_sdecaybeta,
+     &  tot_sfluxgamma,tot_sflux]
 c
       call mpi_reduce(sndvec,rcvvec,n,MPI_REAL8,MPI_SUM,
      &  impi0,MPI_COMM_WORLD,ierr)
 c-- copy back
       if(lmpi0) then
-         tot_eout = rcvvec(1)
-         tot_evelo = rcvvec(2)
-         tot_sflux = rcvvec(3)
+         tot_erad = rcvvec(1)
+         tot_eout = rcvvec(2)
+         tot_eext = rcvvec(3)
+         tot_evelo = rcvvec(4)
+         tot_emat = rcvvec(5)
+         tot_eext0 = rcvvec(6)
+         tot_sthermal = rcvvec(7)
+         tot_smanufac = rcvvec(8)
+         tot_sdecaygamma = rcvvec(9)
+         tot_sdecaybeta = rcvvec(10)
+         tot_sfluxgamma = rcvvec(11)
+         tot_sflux = rcvvec(12)
       else
 c-- zero out cumulative values on all other ranks to avoid double counting.
          tot_eout = 0d0
+         tot_eext = 0d0
          tot_evelo = 0d0
       endif
       deallocate(sndvec)
@@ -992,54 +791,11 @@ c-- zero out cumulative values on all other ranks to avoid double counting.
 c
       t1 = t_time()
       call timereg(t_mpimisc, t1-t0)
+c!}}}
+      end subroutine reduce_gastemp
 c
-      end subroutine reduce_totals
 c
 c
-      subroutine reduce_gasprop
-      use gridmod
-      use totalsmod
-      use gasmod
-      use timingmod
-      use inputparmod
-      use inputstrmod
-      implicit none
-************************************************************************
-* for output profiles
-************************************************************************
-      integer :: n
-      logical :: lstat = .false.
-      real*8 :: t0,t1
-c
-      call mpi_barrier(MPI_COMM_WORLD,ierr)
-      t0 = t_time()
-c
-      call mpi_gatherv(gas_mass,gas_ncell,MPI_REAL8,
-     &   grd_mass,counts,displs,MPI_REAL8,
-     &   impi0,MPI_COMM_WORLD,ierr)
-c
-      call mpi_gatherv(gas_rho,gas_ncell,MPI_REAL8,
-     &   grd_rho,counts,displs,MPI_REAL8,
-     &   impi0,MPI_COMM_WORLD,ierr)
-c
-      call mpi_gatherv(gas_ye,gas_ncell,MPI_REAL8,
-     &   grd_ye,counts,displs,MPI_REAL8,
-     &   impi0,MPI_COMM_WORLD,ierr)
-c
-      lstat = allocated(grd_massfr)
-      if(.not.lstat) then
-        allocate(grd_massfr(gas_nelem,grd_ncell))
-      endif
-      n = gas_nelem
-      call mpi_gatherv(gas_massfr,n*gas_ncell,MPI_REAL8,
-     &   grd_massfr,n*counts,n*displs,MPI_REAL8,
-     &   impi0,MPI_COMM_WORLD,ierr)
-c
-      t1 = t_time()
-      call timereg(t_mpimisc, t1-t0)
-
-      end subroutine reduce_gasprop
-
       subroutine mpimod_dealloc
       deallocate(counts,displs)
       end subroutine mpimod_dealloc

@@ -1,5 +1,13 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
       module mpimod
 c     -------------
       implicit none
@@ -20,7 +28,7 @@ c
 c
 c
       subroutine scatter_inputstruct(ndim,icell1,ncell)
-      use inputstrmod
+      use inputstrmod!{{{
       use gasmod
       implicit none
       integer,intent(in) :: ndim(3)
@@ -35,55 +43,63 @@ c
 c
       dmy = ndim(1) !use the intent(in) variable
       allocate(str_massdd(ncell))
-      str_massdd = reshape(str_massdc,[ncell])
-      if(str_lvol) then
-        allocate(str_voldd(ncell))
-        str_voldd = reshape(str_voldc,[ncell])
-      endif
+      str_massdd = reshape(str_massdc,[ncell]) !}}}
       if(str_nabund>0) then
        allocate(str_massfrdd(str_nabund,ncell))
        str_massfrdd = reshape(str_massfrdc,[str_nabund,ncell])
       endif
-c
-      allocate(str_tempdd(ncell))
-      str_tempdd = reshape(str_tempdc,[ncell])
-c
-      if(str_lradtemp) then
-       allocate(str_radtempdd(ncell))
-       str_radtempdd = reshape(str_radtempdc,[ncell])
-      endif
-      if(str_llum) then
-       allocate(str_lumdd(ncell))
-       str_lumdd = reshape(str_lumdc,[ncell])
+      if(str_ltemp) then
+       allocate(str_tempdd(ncell))
+       str_tempdd = reshape(str_tempdc,[ncell])
       endif
       if(str_lye) then
        allocate(str_yedd(ncell))
        str_yedd = reshape(str_yedc,[ncell])
       endif
+      if(str_lcap) then
+       allocate(str_capdd(ncell))
+       str_capdd = reshape(str_capdc,[ncell])
+      endif
+      if(str_ldynfr) then
+       allocate(str_dynfrdd(ncell))
+       str_dynfrdd = reshape(str_dynfrdc,[ncell])
+      endif
       end subroutine scatter_inputstruct
 c
-      subroutine allgather_gridvolume
-c     -------------------------------
-      use gridmod
-      use gasmod
-      grd_vol = reshape(gas_vol,[grd_ncell])
-      end subroutine allgather_gridvolume
 c
-      subroutine allgather_radtemp
-c     -------------------------------
-      use gridmod
-      use gasmod
-      grd_radtemp = reshape(gas_radtemp,[grd_ncell])
-      grd_lum = reshape(gas_lum,[grd_ncell])
-      end subroutine allgather_radtemp
+      subroutine bcast_tbxs(ng)
+c     -------------------------
+      implicit none
+      integer,intent(in) :: ng
+************************************************************************
+      integer :: dmy
+      dmy = ng !use the intent(in) variable
+      end subroutine bcast_tbxs
 c
-      subroutine allgather_jrad
+c
+      subroutine bcast_tbsrc
+      end subroutine bcast_tbsrc
+c
+c
+      subroutine allgather_initialrad
 c     -------------------------------
       use gridmod
       use gasmod
-      use groupmod
-      grd_jrad = reshape(gas_jrad,[grp_ng,grd_ncell])
-      end subroutine allgather_jrad
+      grd_evolinit = reshape(gas_eraddens,[grd_ncell])
+      end subroutine allgather_initialrad
+c
+c
+      subroutine allgather_gammacap
+c     ---------------------------
+      use gridmod
+      use gasmod
+      grd_capgam = reshape(gas_capgam,[grd_ncell])
+      grd_emitex = reshape(gas_emitex,[grd_ncell])
+      end subroutine allgather_gammacap
+c
+c
+      subroutine allreduce_gammaenergy
+      end subroutine allreduce_gammaenergy
 c
 c
       subroutine bcast_nonpermanent
@@ -99,18 +115,13 @@ c
 c-- domain decomposition
       grd_tempinv = reshape(1d0/gas_temp,[grd_ncell])
       grd_emit = reshape(gas_emit,[grd_ncell])
-      grd_jrad = reshape(gas_jrad,[grp_ng,grd_ncell])
-      grd_lum = reshape(gas_lum,[grd_ncell])
+      grd_emitex = reshape(gas_emitex,[grd_ncell])
+      grd_evolinit = reshape(gas_evolinit,[grd_ncell])
 c
       grd_cap = reshape(gas_cap,[grp_ng,grd_ncell])
-      grd_capemit = reshape(gas_capemit,[grp_ng,grd_ncell])
-      grd_emiss = reshape(gas_emiss,[grp_ng,grd_ncell])
       grd_sig = reshape(gas_sig,[grd_ncell])
       grd_capgrey = reshape(gas_capgrey,[grd_ncell])
-      grd_capemitgrey = reshape(gas_capemitgrey,[grd_ncell])
-      grd_capross = reshape(gas_capross,[grd_ncell])
-      grd_nelec = reshape(gas_nelec,[grd_ncell])
-      grd_natom = reshape(gas_natom,[grd_ncell])
+      grd_fcoef = reshape(gas_fcoef,[grd_ncell])
 c
       src_nvacantall(1) = count(prt_isvacant)
       end subroutine bcast_nonpermanent
@@ -128,44 +139,24 @@ c
 ************************************************************************
       use gridmod
       use gasmod
-      gas_eraddens = reshape(grd_tally,[grd_ncell])
+      gas_edep = reshape(grd_tally(1,:),[grd_ncell])
+      gas_eraddens = reshape(grd_tally(2,:),[grd_ncell])
       end subroutine reduce_gridtally
-c
-c
-      subroutine allreduce_jrad !nLTE ! added - gaw
-************************************************************************
-* Reduce the results from particle_advance for radiation intensity
-************************************************************************
-      use gridmod
-      use gasmod
-      use groupmod
-      gas_jrad = reshape(grd_jrad,[grp_ng,grd_ncell])
-      end subroutine allreduce_jrad
-c
-c
-      subroutine scatter_jrad
-      end subroutine scatter_jrad
-c
-c
-      subroutine reduce_srctally
-      end subroutine reduce_srctally
 c
 c
       subroutine reduce_fluxtally
       end subroutine reduce_fluxtally
 c
 c
-      subroutine reduce_totals
-      end subroutine reduce_totals
+      subroutine reduce_fluxes
+      end subroutine reduce_fluxes
 c
-      subroutine reduce_gasprop
+      subroutine reduce_gastemp
+c     -------------------------
       use gridmod
       use gasmod
-      grd_mass = reshape(gas_mass,[grd_ncell])
-      grd_rho = reshape(gas_rho,[grd_ncell])
-      grd_ye = reshape(gas_ye,[grd_ncell])
-      grd_massfr = reshape(gas_massfr,[gas_nelem,grd_ncell])
-      end subroutine reduce_gasprop
+      grd_tempinv = reshape(1d0/gas_temp,[grd_ncell])
+      end subroutine reduce_gastemp
 c
       subroutine scatter_restart_data
       end subroutine scatter_restart_data

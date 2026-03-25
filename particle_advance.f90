@@ -1,6 +1,13 @@
-!This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-!Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
-!See LANL_COPYING and LANL_README for details of LANL copyright assertion.
+! © 2023. Triad National Security, LLC. All rights reserved.
+! This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+! Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+! Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+! National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+! The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+! irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+! copies to the public, perform publicly and display publicly, and to permit others to do so.
+!This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+!Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
 subroutine particle_advance
 
 !$ use omp_lib
@@ -8,6 +15,7 @@ subroutine particle_advance
   use transportmod
   use miscmod
   use particlemod
+  use timestepmod
   use totalsmod
   use groupmod
   use gridmod
@@ -22,24 +30,28 @@ subroutine particle_advance
 !##################################################
   !This subroutine propagates all existing particles that are not vacant
   !during a time step.  Particles may generally undergo a physical interaction
-  !with the gas, cross a spatial cell boundary, or escape as a flux particle.
-  !DDMC and IMC particle events are being handled in separate subroutines.
+  !with the gas, cross a spatial cell boundary, or be censused for continued
+  !propagation in the next time step.  Currently DDMC and IMC particle events
+  !are being handled in separate subroutines but this may be changed to reduce
+  !total subroutine calls in program.
 !##################################################
   integer :: i
-  integer :: npckt, nflux
-  integer :: nstepddmc, nstepimc, nmethodswap
-  real*8 :: help, tau
+  integer :: npckt, nflux, nfluxbuf
+  integer :: nstepddmc, nstepimc, nmethodswap, ncensimc, ncensddmc
+  real*8 :: r1, x1, x2, thelp, help, tau
+! integer :: irl,irr
+! real*8 :: xx0, bmax
+! real*8 :: uul, uur, uumax, r0,r2,r3
   integer :: ipart
   integer, pointer :: ig, ic
   integer, pointer :: ix, iy, iz
   real*8, pointer :: x,y,z, mu, e, e0, wl, om
-  real*8 :: vx,vy,vz,help1,help2,vhelp1,vhelp2
-  real*8 :: t0,t1
-  real*8 :: labfact
+  real*8 :: eta, xi
+  real*8 :: t0,t1  !timing
+  real*8 :: labfact, mu1, mu2
 !
-  integer :: icold, igold, ierr
-  real*8 :: eraddens, eamp
-  real*8 :: jrad
+  integer :: icold, ierr
+  real*8 :: edep, eraddens, eamp
 !-- specint cache
   integer :: nstepmax, ndist(-3:7)
 !
@@ -55,28 +67,46 @@ subroutine particle_advance
 !
 !-- statement function
   integer :: l
-  real*8 :: dx
+  real*8 :: dx,dy,dz,xm,dyac,ym
   dx(l) = grd_xarr(l+1) - grd_xarr(l)
+  dy(l) = grd_yarr(l+1) - grd_yarr(l)
+  dz(l) = grd_zarr(l+1) - grd_zarr(l)
+  xm(l) = 0.5*(grd_xarr(l+1) + grd_xarr(l))
+  dyac(l) = grd_yacos(l) - grd_yacos(l+1)
+  ym(l) = sqrt(1d0-0.25*(grd_yarr(l+1)+grd_yarr(l))**2)
+
 !
 !-- init timers
   t_pckt_stat = (/1d30, 0d0, 0d0/) !min,mean,max
+
+  if(grd_isvelocity) then
+     thelp = tsp_t
+  else
+     thelp = 1d0
+  endif
 !
 !-- energy tallies
+  tot_erad = 0d0
+
   grd_tally = 0d0
-  grd_jrad = 0.d0
-  grd_eamp = 0d0
+  if(.not.trn_noampfact) grd_eamp = 0d0
 
 !-- optional grid tally
   if(in_io_dogrdtally) then
      grd_methodswap = 0
+     grd_numcensimc = 0
+     grd_numcensddmc = 0
   endif
 
 !-- Propagate all particles that are not considered vacant
   npckt = 0
   nflux = 0
+  nfluxbuf = 0
   nstepddmc = 0
   nstepimc = 0
   nmethodswap = 0
+  ncensimc = 0
+  ncensddmc = 0
 
   nstepmax = 0
   ndist = 0
@@ -84,23 +114,18 @@ subroutine particle_advance
 !-- keep track of the number of particles in the particle array
   call counterreg(ct_nnonvacant,count(.not.prt_isvacant))
 
-!$omp parallel default(none) &
-!$omp shared(rnd_states,prt_npartmax,prt_isvacant,prt_particles, &
-!$omp    grd_nx,grd_xarr,grd_ny,grd_yarr,grd_nz,grd_zarr,grd_icell, &
-!$omp    grp_ng,grp_wl,grd_igeom,grd_sig,grd_cap,grd_eamp, &
-!$omp    trn_tauddmc,trn_noampfact,trn_errorfatal, &
-!$omp    grd_vxarr,grd_methodswap,t_pckt_stat,transport,diffusion, &
-!$omp    in_puretran,in_io_dogrdtally,in_nomp) &
+!$omp parallel &
+!$omp shared(thelp) &
 !$omp private(ptcl,ptcl2,cache, &
 !$omp    specarr,glumps,llumps, &
-!$omp    x,y,z,mu,om,wl,e,e0,ix,iy,iz,ic,ig,icold,igold, &
-!$omp    vx,vy,vz,help1,help2,vhelp1,vhelp2, &
-!$omp    i,t0,t1,help,tau,labfact,jrad, &
-!$omp    rndstate,eraddens,eamp,ierr,iomp) &
-!$omp reduction(+:grd_tally,grd_jrad, &
-!$omp    tot_evelo,tot_eout,tot_sflux, &
-!$omp    npckt,nflux, &
-!$omp    nstepddmc,nstepimc,nmethodswap,ndist) &
+!$omp    x,y,z,mu,om,wl,e,e0,ix,iy,iz,ic,ig,icold,r1, &
+!$omp    i,t0,t1,x1,x2,help,tau, &
+!$omp    mu1,mu2,eta,xi,labfact, &
+!$omp    rndstate,edep,eraddens,eamp,ierr, iomp) &
+!$omp reduction(+:grd_tally, &
+!$omp    tot_evelo,tot_erad,tot_eout,tot_sflux, &
+!$omp    npckt,nflux,nfluxbuf, &
+!$omp    nstepddmc,nstepimc,nmethodswap,ncensimc,ncensddmc,ndist) &
 !$omp reduction(max:nstepmax)
 
 !-- thread id
@@ -110,11 +135,11 @@ subroutine particle_advance
   rndstate = rnd_states(iomp+1)
 
 !$!-- thread timing
-!$ if(.false.) then
+!$ if(.false.) then!{{{
       t0 = t_time() !serial version
 !$ else
 !$    t0 = omp_get_wtime()
-!$ endif
+!$ endif!}}}
 !
 !-- assigning pointers to corresponding particle properties
   x => ptcl%x
@@ -140,6 +165,12 @@ subroutine particle_advance
 !$omp do schedule(static,1) !round-robin
   do ipart=1,prt_npartmax
      if(prt_isvacant(ipart)) cycle
+
+!-- untallied flux particle
+     if(prt_particles(ipart)%x == huge(help)) then
+        nfluxbuf = nfluxbuf + 1
+        cycle
+     endif
 !
 !-- active particle
      ptcl = prt_particles(ipart) !copy properties out of array
@@ -156,12 +187,21 @@ subroutine particle_advance
 !-- group index
      ig = binsrch(wl,grp_wl,grp_ng+1,.false.) !co-moving frame
 !
+!-- verify particle time
+     !if(ptcl%t<tsp_t) write(0,*) ptcl%t,tsp_t,(ptcl%t-tsp_t)/(ptcl%t+tsp_t),x
+     if(ptcl%t<tsp_t) stop 'particle_advance: ptcl%t < tsp_t'
+
+!
 !-- determine particle type
      select case(grd_igeom)
      case(11)
-        help = dx(ix)
-     case default
-        stop 'particle_advance: invalid igeom'
+        help = thelp*dx(ix)
+     case(1)
+        help = thelp*min(dx(ix),xm(ix)*dyac(iy),xm(ix)*ym(iy)*dz(iz))
+     case(2)
+        help = thelp*min(dx(ix),dy(iy),xm(ix)*dz(iz))
+     case(3)
+        help = thelp*min(dx(ix),dy(iy),dz(iz))
      endselect
 !-- IMC or DDMC
      tau = (grd_sig(ic)+grd_cap(ig,ic))*help
@@ -170,32 +210,28 @@ subroutine particle_advance
      else
         ptcl2%itype = 2 !DDMC
      endif
-!-- interpolate velocity
-!-- x
-     vhelp1 = grd_vxarr(ix)
-     vhelp2 = grd_vxarr(ix+1)
-     help1 = grd_xarr(ix)
-     help2 = grd_xarr(ix+1)
-     vx = (vhelp1*(help2-x)+vhelp2*(x-help1))/(help2-help1)
-!-- y
-     vy = 0 ! 1-d sph
-!-- z
-     vz = 0 ! 1-d sph
 
-!-- transform IMC particle into lab frame
-     if(ptcl2%itype==1) then
-        select case(grd_igeom)
-        case(11) ! 1-d sph
-           labfact = 1d0-vx*mu/pc_c
-        endselect
-!-- transform into lab frame
-        wl = wl*labfact
-        e = e/labfact
-        e0 = e0/labfact
+!-- velocity components in cartesian basis
+     if(grd_igeom==1 .and. ptcl2%itype==1) then
+!-- spherical projections
+        eta = sqrt(1d0-mu**2)*cos(om)
+        xi = sqrt(1d0-mu**2)*sin(om)
+!-- planar projections (invariant until collision)
+        ptcl2%mux = mu*sqrt(1d0-y**2)*cos(z)+eta*y*cos(z)-xi*sin(z)
+        ptcl2%muy = mu*sqrt(1d0-y**2)*sin(z)+eta*y*sin(z)+xi*cos(z)
+        ptcl2%muz = mu*y-eta*sqrt(1d0-y**2)
+     endif
+!-- update invariant direction quantities
+     if(grd_igeom==2 .and. ptcl2%itype==1) then
+        ptcl2%mux = x*sin(om)/sin(z+om)  !-- intercept
+        ptcl2%muy = x*sin(z)/sin(z+om)  !-- distance to intercept
+        ptcl2%muz = pc_pi-(z+om)  !-- direction angle
+        if(ptcl2%muz<0d0) ptcl2%muz = ptcl2%muz+pc_pi2
+        if(ptcl2%muz<0d0) ptcl2%muz = ptcl2%muz+pc_pi2
      endif
 
 !-----------------------------------------------------------------------
-!-- Advancing particle until interaction, or escape from domain
+!-- Advancing particle until census, absorption, or escape from domain
 !Calling either diffusion or transport depending on particle type (ptcl2%itype)
      ptcl2%istep = 0
      ptcl2%idist = 0
@@ -204,11 +240,9 @@ subroutine particle_advance
      do while (ptcl2%stat=='live')
         ptcl2%istep = ptcl2%istep + 1
         icold = ic
-        igold = ig
         if(ptcl2%itype==1 .or. in_puretran) then
            nstepimc = nstepimc + 1
-           call transport(ptcl,ptcl2,vx,vy,vz,rndstate, &
-                eraddens,eamp,jrad,tot_evelo,ierr)
+           call transport(ptcl,ptcl2,rndstate,edep,eraddens,eamp,tot_evelo,ierr)
            if(ptcl2%itype/=1) then
               nmethodswap = nmethodswap + 1
               if(in_io_dogrdtally) grd_methodswap(icold) = grd_methodswap(icold) + 1
@@ -217,8 +251,7 @@ subroutine particle_advance
            if(.not.trn_noampfact) grd_eamp(icold) = grd_eamp(icold) + eamp
         else
            nstepddmc = nstepddmc + 1
-           call diffusion(ptcl,ptcl2,vx,vy,vz,cache,rndstate, &
-                eraddens,jrad,tot_evelo,ierr)
+           call diffusion(ptcl,ptcl2,cache,rndstate,edep,eraddens,tot_evelo,ierr)
            if(ptcl2%itype==1) then
               nmethodswap = nmethodswap + 1
               if(in_io_dogrdtally) grd_methodswap(icold) = grd_methodswap(icold) + 1
@@ -227,12 +260,29 @@ subroutine particle_advance
         i = max(-3,ptcl2%idist)
         ndist(i) = ndist(i) + 1
 !-- tally rest
-        grd_tally(icold) = grd_tally(icold) + eraddens
-        grd_jrad(igold,icold) = grd_jrad(igold,icold) + jrad
+        grd_tally(:,icold) = grd_tally(:,icold) + [edep,eraddens]
 !
+!-- Russian roulette for termination of exhausted particles
+        if(e<1d-6*e0 .and. ptcl2%stat=='live' .and. &
+              grd_capgrey(ic)+grd_sig(ic)>0d0) then
+!
+           call rnd_r(r1,rndstate)
+           if(r1<0.5d0) then
+              ptcl2%stat = 'dead'
+              grd_tally(1,ic) = grd_tally(1,ic) + e
+              exit
+           else
+!-- weight addition accounted for in external source
+              tot_eext = tot_eext + e
+!
+              e = 2d0*e
+              e0 = 2d0*e0
+           endif!}}}
+        endif
+
 !-- verify position
         if(ptcl2%itype==1 .and. ptcl2%stat=='live') then
-           if(x>grd_xarr(ix+1) .or. x<grd_xarr(ix) .or. x/=x) then
+           if(x>grd_xarr(ix+1) .or. x<grd_xarr(ix) .or. x/=x) then!{{{
               if(ierr==0) ierr = -99
               write(0,*) 'prt_adv: x not in cell', &
                  ix,x,grd_xarr(ix),grd_xarr(ix+1)
@@ -246,18 +296,18 @@ subroutine particle_advance
               if(ierr==0) ierr = -99
               write(0,*) 'prt_adv: z not in cell', &
                  iz,z,grd_zarr(iz),grd_zarr(iz+1)
-           endif
+           endif!}}}
         endif
 
 !-- check exit status
         if(ierr/=0) then !.or. ptcl2%istep>1000) then  !istep checker may cause issues in high-res simulations
            write(0,*) 'pa: ierr,ipart,istep,idist:',ierr,ptcl2%ipart,ptcl2%istep,ptcl2%idist
            write(0,*) 'dist:',ptcl2%dist
-           write(0,*) 'taus,tauc:',grd_sig(ic)*help,grd_cap(ig,ic)*help
+           write(0,*) 't,taus,tauc:',ptcl%t,grd_sig(ic)*help,grd_cap(ig,ic)*help
            write(0,*) 'ix,iy,iz,ic,ig:',ptcl2%ix,ptcl2%iy,ptcl2%iz,ptcl2%ic,ptcl2%ig
            write(0,*) 'x,y,z:',ptcl%x,ptcl%y,ptcl%z
-           write(0,*) 'vx,vy,vz:',vx,vy,vz
            write(0,*) 'mu,om:',ptcl%mu,ptcl%om
+           write(0,*) 'mux,muy,muz:',ptcl2%mux,ptcl2%muy,ptcl2%muz
            write(0,*)
            if(ierr>0) then
               if(trn_errorfatal) stop 'particle_advance: fatal transport error'
@@ -265,6 +315,14 @@ subroutine particle_advance
               exit
            endif
         endif
+
+!-- snap particle inside cell when precision error is accrued
+        x = min(x,grd_xarr(ix+1))
+        x = max(x,grd_xarr(ix))
+        y = min(y,grd_yarr(iy+1))
+        y = max(y,grd_yarr(iy))
+        z = min(z,grd_zarr(iz+1))
+        z = max(z,grd_zarr(iz))
      enddo
 
 !-- max step counter
@@ -278,15 +336,90 @@ subroutine particle_advance
 !
 !-- outbound luminosity tally
      case('flux')
+
 !-- register fresh flux particle (only once)
         nflux = nflux + 1
         tot_sflux = tot_sflux-e
         tot_eout = tot_eout+e
         ptcl%x = huge(help)  !-- mark particle as flux particle (stat is not saved in particle array)
 !
+!-- ignore particles before the first time step
+        if(ptcl%t < tsp_tarr(1)) then
+           prt_isvacant(ipart) = .true.
+        else
+!-- save particle properties
+           nfluxbuf = nfluxbuf + 1
+           prt_particles(ipart) = ptcl
+        endif
+!
+!-- tally census
+     case('cens')
+        if(ptcl2%itype==1) then
+           ncensimc = ncensimc + 1
+           if(in_io_dogrdtally) grd_numcensimc(ic) = grd_numcensimc(ic) + 1
+        else
+           ncensddmc = ncensddmc + 1
+           if(in_io_dogrdtally) grd_numcensddmc(ic) = grd_numcensddmc(ic) + 1
+        endif
+
+!
+!-- exact particle time
+        help = abs(ptcl%t-tsp_t1)/(ptcl%t+tsp_t1)
+        if(help>1e-15) stop 'particle_advance: census time inaccurate'
+        ptcl%t = tsp_t1
+
+!-- renergy at census
+        tot_erad = tot_erad + e
+
+
+!-- sample position, direction, and wavelength of a censused DDMC particle
+!-- It can be an IMC particle in the next time step
+        if(ptcl2%itype==2) then
+!
+!-- sample wavelength
+           call rnd_r(r1,rndstate)
+           wl = 1d0/(r1*grp_wlinv(ig+1)+(1d0-r1)*grp_wlinv(ig))
+!
+!-- sample x position
+           select case(grd_igeom)
+           case(1,11) !-- spherical
+              call rnd_r(r1,rndstate)
+              x = (r1*grd_xarr(ix+1)**3 + (1.0-r1)*grd_xarr(ix)**3)**(1.0/3.0)
+           case(2) !-- cylindrical
+              call rnd_r(r1,rndstate)
+              x = sqrt(r1*grd_xarr(ix+1)**2 + (1d0-r1)*grd_xarr(ix)**2)
+           case(3) !-- cartesian
+              call rnd_r(r1,rndstate)
+              x = r1*grd_xarr(ix+1)+(1d0-r1)*grd_xarr(ix)
+           endselect
+!-- must be inside cell
+           x = min(x,grd_xarr(ix+1))
+           x = max(x,grd_xarr(ix))
+!
+!-- y,z position
+           if(grd_igeom/=11) then
+              call rnd_r(r1,rndstate)
+              y = r1*grd_yarr(iy+1)+(1d0-r1)*grd_yarr(iy)
+              call rnd_r(r1,rndstate)
+              z = r1*grd_zarr(iz+1)+(1d0-r1)*grd_zarr(iz)
+!-- snap particle inside cell when precision error is accrued
+              y = min(y,grd_yarr(iy+1))
+              y = max(y,grd_yarr(iy))
+              z = min(z,grd_zarr(iz+1))
+              z = max(z,grd_zarr(iz))
+           endif
+!
+!-- sample direction
+           call rnd_r(r1,rndstate)
+           mu = 1.0 - 2.0*r1
+           call rnd_r(r1,rndstate)
+           om = pc_pi2*r1
+        endif
+
+!
 !-- save particle properties
         prt_particles(ipart) = ptcl
-!
+
     case default
        stop 'particle_advance: invalid particle status'
     end select
@@ -316,12 +449,17 @@ subroutine particle_advance
 !-- print distance counters
 ! if(lmpi0) write(6,'(11(i6,"k"))',advance='no') ndist(-3:7)/1000
 
+  src_nflux = nflux
+
   call counterreg(ct_npactive, npckt)
   call counterreg(ct_npstepimc, nstepimc)
   call counterreg(ct_npstepddmc, nstepddmc)
   call counterreg(ct_npstepmax, nstepmax)
+  call counterreg(ct_npcensimc, ncensimc)
+  call counterreg(ct_npcensddmc, ncensddmc)
   call counterreg(ct_npmethswap, nmethodswap)
   call counterreg(ct_npflux, nflux)
+  call counterreg(ct_npfluxbuf, nfluxbuf)
 
 
 end subroutine particle_advance

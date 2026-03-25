@@ -1,5 +1,13 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
       module randommod
       implicit none
 ************************************************************************
@@ -23,7 +31,7 @@ c
 c
 c
       subroutine rnd_init(n,ioffset)
-c     ------------------------------
+c     ------------------------------!{{{
       implicit none
       integer,intent(in) :: n,ioffset
 ************************************************************************
@@ -44,12 +52,12 @@ c-- draw four random numbers per state
         call rnd_i(rnd_states(i)%part(j),state)
        enddo
       enddo
-
+!}}}
       end subroutine rnd_init
 c
 c
       pure subroutine rnd_i(i,state)
-c     -------------------------------
+c     -------------------------------!{{{
       implicit none
       integer*4,intent(out) :: i
       type(rnd_t),intent(inout) :: state
@@ -66,12 +74,12 @@ c
       state%part(3) = imz
       state%part(4) = 69069*state%part(4) + 1013904243
       imz = imz + state%part(4)
-      i = imz
+      i = imz!}}}
       end subroutine rnd_i
 c
 c
       pure subroutine rnd_r(x,state)
-c     ----------------------------
+c     ----------------------------!{{{
       implicit none
       real*8,intent(out) :: x
       type(rnd_t),intent(inout) :: state
@@ -88,12 +96,12 @@ c
       state%part(3) = imz
       state%part(4) = 69069*state%part(4) + 1013904243
       imz = imz + state%part(4)
-      x = 0.5d0 + 0.23283064d-9*imz !(0,1)
+      x = 0.5d0 + 0.23283064d-9*imz !(0,1)!}}}
       end subroutine rnd_r
 c
 c
       pure subroutine rnd_advance(state,n)
-c     -------------------------------
+c     -------------------------------!{{{
       implicit none
       type(rnd_t),intent(inout) :: state
       integer,intent(in) :: n
@@ -112,7 +120,7 @@ c
        state%part(3) = imz
        state%part(4) = 69069*state%part(4) + 1013904243
        imz = imz + state%part(4)
-      enddo
+      enddo!}}}
       end subroutine rnd_advance
 c
 c

@@ -1,26 +1,30 @@
-!This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-!Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
-pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
-  eraddens,jrad,totevelo,ierr)
+! © 2023. Triad National Security, LLC. All rights reserved.
+! This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+! Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+! Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+! National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+! The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+! irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+! copies to the public, perform publicly and display publicly, and to permit others to do so.
+!This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+!Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
+pure subroutine diffusion11(ptcl,ptcl2,cache,rndstate,edep,eraddens,totevelo,ierr)
 
   use randommod
   use miscmod
   use groupmod
   use gridmod
+  use timestepmod
   use physconstmod
   use particlemod
   use transportmod
-  use fluxmod
-  use inputparmod
   implicit none
 !
   type(packet),target,intent(inout) :: ptcl
   type(packet2),target,intent(inout) :: ptcl2
   type(grp_t_cache),target,intent(inout) :: cache
   type(rnd_t),intent(inout) :: rndstate
-  real*8,intent(inout) :: vx,vy,vz
-  real*8,intent(out) :: eraddens
-  real*8,intent(out) :: jrad
+  real*8,intent(out) :: edep, eraddens
   real*8,intent(inout) :: totevelo
   integer,intent(out) :: ierr
 !##################################################
@@ -34,12 +38,12 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
 !
   integer :: iig, iiig
   logical :: lhelp
-  real*8 :: r1, r2
+  real*8 :: r1, r2, thelp, thelpinv
   real*8 :: denom, denom2, denom3
-  real*8 :: ddmct, tau, pa, pdop
+  real*8 :: ddmct, tau, tcensus, pa, pdop
 !-- lumped quantities -----------------------------------------
 
-  real*8 :: emitlump, caplump, capemitlump, doplump
+  real*8 :: emitlump, caplump, doplump
   real*8 :: specig
   real*8 :: mfphelp, ppl, ppr
   real*8 :: opacleak(2)
@@ -49,11 +53,8 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
   integer*2,pointer :: glumps(:)
   logical*2,pointer :: llumps(:)
   real*8,pointer :: capgreyinv
-  real*8,pointer :: capemitgreyinv
   real*8,pointer :: speclump
   real*8 :: dist, help
-  real*8 :: vhelp1,vhelp2,help1,help2
-  real*8 :: dummy
 
   integer,pointer :: ix, ic, ig
   integer,parameter :: iy=1, iz=1
@@ -74,29 +75,34 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
   wl => ptcl%wl
 
   capgreyinv => cache%capgreyinv
-  capemitgreyinv => cache%capemitgreyinv
   speclump => cache%speclump
   glumps => cache%glumps
   llumps => cache%llumps
-!
-  dummy = vy
-  dummy = vz
 
 !-- no error by default
   ierr = 0
 !-- init
+  edep = 0d0
   eraddens = 0d0
-  jrad = 0d0
+
 !
-  dist = dx(ix)
+!-- set expansion helper
+  if(grd_isvelocity) then
+     thelp = tsp_t
+!-- inverting vel-grid factor
+     thelpinv = 1d0/thelp
+  else
+     thelp = 1d0
+     thelpinv = 1d0
+  endif
+  dist = dx(ix)*thelp
 
 !
 !-- update cache
   if(ic/=cache%ic) then
-     cache%ic = ic
+     cache%ic = ic!{{{
      cache%istat = 0 !specarr is not cached yet
      capgreyinv = max(1d0/grd_capgrey(ic),0d0) !catch nans
-     capemitgreyinv = max(1d0/grd_capemitgrey(ic),0d0)
 
 !
 !-- lump testing ---------------------------------------------
@@ -127,28 +133,21 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
      if(glump==grp_ng) then
         emitlump = 1d0
         caplump = grd_capgrey(ic)
-        capemitlump = grd_capemitgrey(ic)
         doplump = 0d0
      else
 !-- Planck x-section lump
         caplump = grd_opaclump(8,ic)*speclump
-        capemitlump = grd_opaclump(9,ic)*speclump
-        if(in_nlte) then
-          emitlump = grd_opaclump(9,ic)*capemitgreyinv
-        else
-          emitlump = grd_opaclump(8,ic)*capgreyinv
-        endif
+        emitlump = grd_opaclump(8,ic)*capgreyinv
         emitlump = min(emitlump,1d0)
-        doplump = grd_opaclump(11,ic)*speclump
+        doplump = grd_opaclump(10,ic)*speclump
      endif
 !
 !-- save
      cache%nlump = glump
      cache%emitlump = emitlump
      cache%caplump = caplump
-     cache%capemitlump = capemitlump
      cache%doplump = doplump
-
+!}}}
   endif !cache%ic /= ic
 
 !
@@ -169,27 +168,15 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
   if(glump>0) then
      emitlump = cache%emitlump
      caplump = cache%caplump
-     capemitlump = cache%capemitlump
      doplump = cache%doplump
   else
 !-- outside the lump
-     if(in_nlte) then !NLTE
-       emitlump = specint0(grd_tempinv(ic),ig)* &
-                  capemitgreyinv*grd_capemit(ig,ic)
-     else ! LTE
-       emitlump = specint0(grd_tempinv(ic),ig)* &
-                  capgreyinv*grd_cap(ig,ic)
-     endif
+     emitlump = specint0(grd_tempinv(ic),ig)*capgreyinv*grd_cap(ig,ic)
      caplump = grd_cap(ig,ic)
-     capemitlump = grd_capemit(ig,ic)
-     if(ig/=grp_ng.and.grd_divv(ix).ge.0) then ! redshift
-       doplump = dopspeccalc(grd_tempinv(ic),ig)*grd_divv(ix) &
-                   /(cache%specarr(ig)*3*pc_c)
-     elseif(ig/=1.and.grd_divv(ix).lt.0) then ! blueshift
-       doplump = -1*dopspeccalc(grd_tempinv(ic),ig-1)*grd_divv(ix) &
-                   /(cache%specarr(ig)*3*pc_c)
+     if(grd_isvelocity .and. ig/=grp_ng) then
+        doplump = dopspeccalc(grd_tempinv(ic),ig)/(cache%specarr(ig)*pc_c*tsp_t)
      else
-       doplump = 0d0
+        doplump = 0d0
      endif
   endif
 !
@@ -199,22 +186,24 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
      opacleak = grd_opaclump(1:2,ic)
 !-- calculating unlumped values
   else
-
+!{{{
 !-- inward
      if(ix/=1) l = grd_icell(ix-1,iy,iz)
      if(ix==1) then
         opacleak(1) = 0d0
      elseif((grd_cap(ig,l)+ &
-        grd_sig(l))*dx(ix-1)<trn_tauddmc) then
+          grd_sig(l))*dx(ix-1)*thelp<trn_tauddmc) then
 !-- DDMC interface
-        mfphelp = (grd_cap(ig,ic)+grd_sig(ic))*dx(ix)
-        ppl = 4d0/(3d0*mfphelp+6d0*pc_dext)
-        opacleak(1)= 1.5d0*ppl*(grd_xarr(ix))**2/dx3(ix)
+        ppl = ddmc_emiss_bc(dx(ix)*thelp, grd_fcoef(ic), &
+             grd_cap(ig,ic), grd_sig(ic), pc_dext)
+        opacleak(1)= 1.5d0*ppl*(thelp*grd_xarr(ix))**2/ &
+             (thelp**3*dx3(ix))
      else
 !-- DDMC interior
         mfphelp = ((grd_sig(ic)+grd_cap(ig,ic))*dx(ix)+&
-             (grd_sig(l)+grd_cap(ig,l))*dx(ix-1))
-        opacleak(1)=2.0d0*(grd_xarr(ix))**2/(mfphelp*dx3(ix))
+             (grd_sig(l)+grd_cap(ig,l))*dx(ix-1))*thelp
+        opacleak(1)=2.0d0*(thelp*grd_xarr(ix))**2/ &
+             (mfphelp*thelp**3*dx3(ix))
      endif
 !
 !-- outward
@@ -223,53 +212,98 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
      else
         l = grd_icell(ix+1,iy,iz)
         lhelp = (grd_cap(ig,l)+ &
-           grd_sig(l))*dx(ix+1)<trn_tauddmc
+           grd_sig(l))*dx(ix+1)*thelp<trn_tauddmc
      endif
 !
      if(lhelp) then
 !-- DDMC interface
-        mfphelp = (grd_cap(ig,ic)+grd_sig(ic))*dx(ix)
-        ppr = 4d0/(3d0*mfphelp+6d0*pc_dext)
-        opacleak(2)=1.5d0*ppr*(grd_xarr(ix+1))**2/dx3(ix)
+        ppr = ddmc_emiss_bc(dx(ix)*thelp, grd_fcoef(ic), &
+             grd_cap(ig,ic), grd_sig(ic), pc_dext)
+        opacleak(2)=1.5d0*ppr*(thelp*grd_xarr(ix+1))**2/ &
+             (thelp**3*dx3(ix))
      else
 !-- DDMC interior
         mfphelp = ((grd_sig(ic)+grd_cap(ig,ic))*dx(ix)+&
-             (grd_sig(l)+grd_cap(ig,l))*dx(ix+1))
-        opacleak(2)=2.0d0*(grd_xarr(ix+1))**2/(mfphelp*dx3(ix))
-     endif
+             (grd_sig(l)+grd_cap(ig,l))*dx(ix+1))*thelp
+        opacleak(2)=2.0d0*(thelp*grd_xarr(ix+1))**2/ &
+             (mfphelp*thelp**3*dx3(ix))
+     endif!}}}
   endif
 !
 !-------------------------------------------------------------
 !
 
-!-- calculate time to event
-  denom = sum(opacleak) + (1d0-emitlump)*caplump + doplump
+!-- calculate time to census or event
+  denom = sum(opacleak) + &
+       (1d0-emitlump)*(1d0-grd_fcoef(ic))*caplump + &
+       doplump
+  if(trn_isddmcanlog) then
+     denom = denom+grd_fcoef(ic)*caplump
+  endif
   denom = 1d0/denom
 
   call rnd_r(r1,rndstate)
   tau = abs(log(r1)*denom*cinv)
-  ddmct = tau
+  tcensus = tsp_t1-ptcl%t
+  ddmct = min(tau,tcensus)
 
 !
 !-- calculating energy depostion and density
-  eraddens  = e*ddmct
+  if(trn_isddmcanlog) then
+     eraddens = e*ddmct*tsp_dtinv
+  else
+     edep = e*(1d0-exp(-grd_fcoef(ic) &!{{{
+          *caplump*pc_c*ddmct))
+     if(grd_fcoef(ic)*caplump*dx(ix)*thelp>1d-6) then
+        help = 1d0/(grd_fcoef(ic)*caplump)
+        eraddens = e* &
+             (1d0-exp(-grd_fcoef(ic)*caplump*pc_c*ddmct))* &
+             help*cinv*tsp_dtinv
+     else
+        eraddens  = e*ddmct*tsp_dtinv
+     endif
+     e = e*exp(-grd_fcoef(ic)*caplump*pc_c*ddmct)
+!!}}}
+  endif
+
+
+!-- updating particle time
+  ptcl%t = ptcl%t+ddmct
+!-- updating energy via redshift
+  if(grd_isvelocity) then
+     totevelo = totevelo + e*(1d0-exp(-ddmct*thelpinv))
+     e = e * exp(-ddmct*thelpinv)
+  endif
+
+!-- stepping particle ------------------------------------
 !
+!
+!-- check for census
+  if (tcensus < tau) then
+     ptcl2%stat = 'cens'
+     return
+  endif
 
-!-- updating radiation intensity
-  jrad = pc_c*eraddens
 
-
-!-- perform event
+!-- otherwise, perform event
   call rnd_r(r1,rndstate)
 
 !-- leak probability
   probleak = opacleak*denom
 
 !-- absorption probability
-  pa = 0d0
+  if(trn_isddmcanlog) then
+     pa = grd_fcoef(ic)*caplump*denom
+  else
+     pa = 0d0
+  endif
 
-!-- Doppler shift
-  pdop = doplump*denom
+!-- redshift
+  if(grd_isvelocity) then
+     pdop = doplump*denom
+  else
+     pdop = 0d0
+  endif
 
 !-- update specarr cache only when necessary. this is slow
   if(r1>=pa .and. r1<pa+sum(probleak) .and. speclump>0d0 .and. &
@@ -279,8 +313,14 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         mask=llumps,maskval=.true.)
   endif
 
+!-- absorption sample
+  if(r1<pa) then
+     ptcl2%idist = -1
+     ptcl2%stat = 'dead'
+     edep = e
+
 !-- doppler shift
-  if (r1>=pa .and. r1<pa+pdop) then
+  elseif (r1>=pa .and. r1<pa+pdop) then
 
      if(glump==0) then
         iiig = ig
@@ -289,41 +329,21 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         call rnd_r(r1,rndstate)
         denom2 = 0d0
         help = 1d0/doplump
-        if(grd_divv(ix).ge.0) then ! redshift
-          do iig=1,glump
-             iiig = glumps(iig)
-             if(iiig == grp_ng) cycle
-             if(grd_cap(iiig+1,ic)*dist >= trn_taulump) cycle
-             specig = cache%specarr(iiig)
-             resdopleak = dopspeccalc(grd_tempinv(ic),iiig)&
-                          *grd_divv(ix)/(3*pc_c)
-             denom2 = denom2+resdopleak*speclump*help
-             if(denom2>r1) exit
-          enddo
-         else ! blueshift
-           do iig=glump,1,-1
-             iiig = glumps(iig)
-             if(iiig == 1) cycle
-             if(grd_cap(iiig-1,ic)*dist >= trn_taulump) cycle
-             specig = cache%specarr(iiig)
-             resdopleak = dopspeccalc(grd_tempinv(ic),iiig-1)&
-                          *grd_divv(ix)/(3*pc_c)
-             denom2 = denom2-resdopleak*speclump*help
-             if(denom2>r1) exit
-           enddo
-         endif
+        do iig=1,glump
+           iiig = glumps(iig)
+           if(iiig == grp_ng) cycle
+           if(grd_cap(iiig+1,ic)*dist >= trn_taulump) cycle
+           specig = cache%specarr(iiig)
+           resdopleak = dopspeccalc(grd_tempinv(ic),iiig)/(pc_c*tsp_t)
+           denom2 = denom2+resdopleak*speclump*help
+           if(denom2>r1) exit
+        enddo
      endif
 
-!-- reshift/blueshift particle in this group
-     if(grd_divv(ix).ge.0) then ! redshift
-       ig = iiig+1
-       wl = grp_wl(ig)
-       ig = min(ig,grp_ng)
-     else ! blueshift
-       ig = iiig-1
-       wl = grp_wl(ig+1)
-       ig = max(ig,1)
-     endif
+!-- reshift particle in this group
+     ig = iiig+1
+     wl = grp_wl(ig)
+     ig = min(ig,grp_ng)
 
 !-- method changes to IMC
      if((grd_sig(ic)+grd_cap(ig,ic))*dist < trn_tauddmc) then
@@ -337,31 +357,16 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
 !-- must be inside cell
         x = min(x,grd_xarr(ix+1))
         x = max(x,grd_xarr(ix))
-!-- determine velocity coordinates (currently uses linear interpolation)
-!-- x
-        vhelp1 = grd_vxarr(ix)
-        vhelp2 = grd_vxarr(ix+1)
-        help1 = grd_xarr(ix)
-        help2 = grd_xarr(ix+1)
-        vx = (vhelp1*(help2-x)+vhelp2*(x-help1))/dx(ix)
-!
-!-- velocity effects accounting
-        mu = (mu+vx*cinv)/(1.0+vx*mu*cinv)
-        wl = wl*(1.0-vx*mu*cinv)
-        help = 1d0/(1.0-vx*mu*cinv)
-        totevelo = totevelo+e*(1d0 - help)
-        e = e*help
-        e0 = e0*help
      endif
 
 !-- left leakage sample
   elseif (r1>=pa+pdop .and. r1<pa+pdop+probleak(1)) then
      ptcl2%idist = -3
-
+!{{{
 !-- checking if at inner bound
      if(ix==1) then
 !       stop 'diffusion11: non-physical inward leakage'
-!        ierr = 101
+        ierr = 101
         return
 
 !-- sample adjacent group (assumes aligned ig bounds)
@@ -381,17 +386,18 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
               !specig = specint0(grd_tempinv(ic),iiig)
 !-- calculating resolved leakage opacities
               if((grd_cap(iiig,l)+ &
-                   grd_sig(l))*dx(ix-1)<trn_tauddmc) then
+                   grd_sig(l))*dx(ix-1)*thelp<trn_tauddmc) then
 !-- DDMC interface
-                 mfphelp = (grd_cap(iiig,ic)+grd_sig(ic))*dx(ix)
-                 ppl = 4d0/(3d0*mfphelp+6d0*pc_dext)
-                 resopacleak = 1.5d0*ppl*(grd_xarr(ix))**2/dx3(ix)
+                 ppl = ddmc_emiss_bc(dx(ix)*thelp, grd_fcoef(ic), &
+                      grd_cap(iiig,ic), grd_sig(ic), pc_dext)
+                 resopacleak = 1.5d0*ppl*(thelp*grd_xarr(ix))**2/ &
+                      (thelp**3*dx3(ix))
               else
 !-- IMC interface
                  mfphelp = ((grd_sig(ic)+grd_cap(iiig,ic))*dx(ix)+&
-                      (grd_sig(l)+grd_cap(iiig,l))*dx(ix-1))
-                 resopacleak = 2.0d0*(grd_xarr(ix))**2/ &
-                      (mfphelp*dx3(ix))
+                      (grd_sig(l)+grd_cap(iiig,l))*dx(ix-1))*thelp
+                 resopacleak = 2.0d0*(thelp*grd_xarr(ix))**2/ &
+                      (mfphelp*thelp**3*dx3(ix))
               endif
               denom2 = denom2+specig*resopacleak*speclump*help
               if(denom2>r1) exit
@@ -399,27 +405,17 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         endif
 !
 !-- method changes to IMC
-        if((grd_sig(l)+grd_cap(iiig,l))*dx(ix-1) < trn_tauddmc) then
+        if((grd_sig(l)+grd_cap(iiig,l))*dx(ix-1)*thelp < trn_tauddmc) then
            ptcl2%itype = 1
 !-- sampling wavelength
            call rnd_r(r1,rndstate)
            wl = 1d0/(r1*grp_wlinv(iiig+1)+(1d0-r1)*grp_wlinv(iiig))
 !-- location set right bound of left cell
            x = grd_xarr(ix)
-           vx = grd_vxarr(ix)
 !-- particle angle sampled from isotropic b.c. inward
            call rnd_r(r1,rndstate)
            call rnd_r(r2,rndstate)
            mu = -max(r1,r2)
-!-- doppler and aberration corrections
-           mu = (mu+vx*cinv)/(1.0+vx*mu*cinv)
-!-- velocity effects accounting
-           help = 1d0/(1.0-vx*mu*cinv)
-           totevelo = totevelo+e*(1d0 - help)
-!
-           e = e*help
-           e0 = e0*help
-           wl = wl*(1.0-vx*mu*cinv)
         endif
 !
 !-- update particle
@@ -427,16 +423,16 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         ic = grd_icell(ix,iy,iz)
         ig = iiig
 
-     endif
+     endif!}}}
 
 
 !-- right leakage sample
   elseif (r1>=pa+pdop+probleak(1) .and. r1<pa+pdop+sum(probleak)) then
      ptcl2%idist = -4
-!
+!!{{{
 !-- checking if at outer bound
      if(ix==grd_nx) then
-        ptcl2%stat = 'flux'
+        ptcl2%stat = 'flux'!{{{
 !-- outbound luminosity tally
         call rnd_r(r1,rndstate)
         call rnd_r(r2,rndstate)
@@ -452,9 +448,10 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
               specig = cache%specarr(iiig)
               !specig = specint0(grd_tempinv(ic),iiig)
 !-- calculating resolved leakage opacities
-              mfphelp = (grd_cap(iiig,ic)+grd_sig(ic))*dx(ix)
-              ppr = 4d0/(3d0*mfphelp+6d0*pc_dext)
-              resopacleak = 1.5d0*ppr*(grd_xarr(ix+1))**2/dx3(ix)
+              ppr = ddmc_emiss_bc(dx(ix)*thelp, grd_fcoef(ic), &
+                   grd_cap(iiig,ic), grd_sig(ic), pc_dext)
+              resopacleak = 1.5d0*ppr*(thelp*grd_xarr(ix+1))**2/ &
+                   (thelp**3*dx3(ix))
               denom2 = denom2+specig*resopacleak*speclump*help
               if(denom2>r1) exit
            enddo
@@ -465,19 +462,22 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         wl = 1d0/(r1*grp_wlinv(ig+1) + (1d0-r1)*grp_wlinv(ig))
 !-- position
         x=grd_xarr(grd_nx+1)
-        vx = grd_vxarr(grd_nx+1)
 !-- changing from comoving frame to observer frame
-        mu = (mu+vx*cinv)/(1d0+vx*mu*cinv)
-        mu = min(mu,1d0)
-        help = 1d0/(1d0-mu*vx*cinv)
+        if(grd_isvelocity) then
+           help = 1d0+mu*x*cinv
 !-- velocity effects accounting
-        totevelo = totevelo+e*(1d0 - help)
-        wl = wl/help
-        e = e*help
-        e0 = e0*help
+           totevelo = totevelo+e*(1d0 - help)
+           wl = wl*exp(1d0-help) !/help
+           mu = (mu+x*cinv)/help
+           mu = min(mu,1d0)
+           e = e*help
+           e0 = e0*help
+        endif
+!-- observer time correction
+        ptcl%t=ptcl%t-mu*x*thelp*cinv
         return
 !
-!
+!!}}}
      else
 
         l = grd_icell(ix+1,iy,iz)
@@ -492,19 +492,21 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
            do iig=1,glump
               iiig = glumps(iig)
               specig = cache%specarr(iiig)
+              !specig = specint0(grd_tempinv(ic),iiig)
 !-- calculating resolved leakage opacities
               if((grd_cap(iiig,l)+ &
-                   grd_sig(l))*dx(ix+1)<trn_tauddmc) then
+                   grd_sig(l))*dx(ix+1)*thelp<trn_tauddmc) then
 !-- DDMC interface
-                 mfphelp = (grd_cap(iiig,ic)+grd_sig(ic))*dx(ix)
-                 ppr = 4d0/(3d0*mfphelp+6d0*pc_dext)
-                 resopacleak = 1.5d0*ppr*(grd_xarr(ix+1))**2/dx3(ix)
+                 ppr = ddmc_emiss_bc(dx(ix)*thelp, grd_fcoef(ic), &
+                      grd_cap(iiig,ic), grd_sig(ic), pc_dext)
+                 resopacleak = 1.5d0*ppr*(thelp*grd_xarr(ix+1))**2/ &
+                      (thelp**3*dx3(ix))
               else
 !-- IMC interface
                  mfphelp = ((grd_sig(ic)+grd_cap(iiig,ic))*dx(ix)+&
-                      (grd_sig(l)+grd_cap(iiig,l))*dx(ix+1))
-                 resopacleak = 2.0d0*(grd_xarr(ix+1))**2/ &
-                      (mfphelp*dx3(ix))
+                      (grd_sig(l)+grd_cap(iiig,l))*dx(ix+1))*thelp
+                 resopacleak = 2.0d0*(thelp*grd_xarr(ix+1))**2/ &
+                      (mfphelp*thelp**3*dx3(ix))
               endif
               denom2 = denom2+specig*resopacleak*speclump*help
               if(denom2>r1) exit
@@ -512,7 +514,7 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         endif
 
 !-- method changes to IMC
-        if((grd_sig(l)+grd_cap(iiig,l))*dx(ix+1)< trn_tauddmc) then
+        if((grd_sig(l)+grd_cap(iiig,l))*dx(ix+1)*thelp < trn_tauddmc) then
 !
            ptcl2%itype = 1
 !-- sampling wavelength
@@ -520,21 +522,10 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
            wl = 1d0/(r1*grp_wlinv(iiig+1)+(1d0-r1)*grp_wlinv(iiig))
 !-- location set left bound of right cell
            x = grd_xarr(ix+1)
-           vx = grd_vxarr(ix+1)
 !-- particle angle sampled from isotropic b.c. outward
            call rnd_r(r1,rndstate)
            call rnd_r(r2,rndstate)
            mu = max(r1,r2)
-!
-!-- doppler and aberration corrections
-           mu = (mu+vx*cinv)/(1.0+vx*mu*cinv)
-!-- velocity effects accounting
-           help = 1d0/(1.0-vx*mu*cinv)
-           totevelo = totevelo+e*(1d0 - help)
-!
-           e = e*help
-           e0 = e0*help
-           wl = wl*(1.0-vx*mu*cinv)
         endif
 !
 !-- update particle
@@ -542,13 +533,13 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         ic = grd_icell(ix,iy,iz)
         ig = iiig
 !
-     endif!
+     endif!!}}}
 
 
 !-- effective scattering sample
   else
      ptcl2%idist = -2
-
+!{{{
      if(glump==grp_ng) then
 !       stop 'diffusion11: effective scattering with glump==ng'
         ierr = 102
@@ -557,8 +548,15 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
 
      if(glump==0) then
 !-- sample group
-        call rnd_r(r1,rndstate)
-        iiig = emitgroup(r1,ic)
+        if(cache%emitlump<.99d0 .or. trn_nolumpshortcut) then
+           call rnd_r(r1,rndstate)
+           iiig = emitgroup(r1,ic)
+!-- don't sample, it will end up in the lump anyway
+        else
+!-- always put this in the single most likely group
+           ig = nint(grd_opaclump(9,ic))
+           return
+        endif
      else
 !
 !-- update specarr cache. this is slow
@@ -573,12 +571,7 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
         denom3 = 0d0
         do iig=grp_ng,glump+1,-1
            iiig = glumps(iig)
-           if(in_nlte) then !NLTE
-             help = cache%specarr(iiig)*grd_capemit(iiig,ic)&
-                    *capemitgreyinv
-           else
-             help = cache%specarr(iiig)*grd_cap(iiig,ic)*capgreyinv
-           endif
+           help = cache%specarr(iiig)*grd_cap(iiig,ic)*capgreyinv
            denom3 = denom3 + help*denom2
            if(denom3>r1) exit
         enddo
@@ -598,37 +591,9 @@ pure subroutine diffusion11(ptcl,ptcl2,vx,vy,vz,cache,rndstate,&
 !-- must be inside cell
         x = min(x,grd_xarr(ix+1))
         x = max(x,grd_xarr(ix))
-!-- determine velocity coordinates (currently uses linear interpolation)
-!-- x
-        vhelp1 = grd_vxarr(ix)
-        vhelp2 = grd_vxarr(ix+1)
-        help1 = grd_xarr(ix)
-        help2 = grd_xarr(ix+1)
-        vx = (vhelp1*(help2-x)+vhelp2*(x-help1))/dx(ix)
-!
-!-- doppler and aberration corrections
-        mu = (mu+vx*cinv)/(1.0+vx*mu*cinv)
-!-- velocity effects accounting
-        help = 1d0/(1d0-vx*mu*cinv)
-        totevelo = totevelo+e*(1d0 - help)
-!
-        e = e*help
-        e0 = e0*help
-        wl = wl*(1.0-vx*mu*cinv)
      endif
-
+!}}}
   endif
-
-!-- eliminate particles crossing inner boundary
-  if (x  < grd_xarr(1)) then
-    ptcl2%stat = 'dead'
-    return
-  endif
-
-!-- Doppler shift energy weights and wavelengths ! added - gaw
-  totevelo = totevelo + e*(1d0-exp(-grd_divv(ix)*ddmct/3))
-  e = e*exp(-grd_divv(ix)*ddmct/3)
-  e0 = e0*exp(-grd_divv(ix)*ddmct/3)
 
 end subroutine diffusion11
 ! vim: fdm=marker

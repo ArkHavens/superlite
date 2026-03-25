@@ -1,5 +1,13 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
       module timingmod
 c     ----------------
       implicit none
@@ -15,11 +23,11 @@ c-- one-time events
       real*8 :: t_all
 c
 c-- timeline
-      integer,parameter,private :: ntimeline=4
+      integer,parameter,private :: ntimeline=7
       real*8 :: t_timelin(ntimeline+1)
       real*8 :: t_timeline(ntimeline)
 c
-      integer,private,parameter :: mreg = 16
+      integer,private,parameter :: mreg = 17
       real*8,private,target :: registers(4,mreg)
 c
 c-- global-flow time registers:
@@ -39,6 +47,7 @@ c-- packet transport
       real*8,pointer :: t_pcktmin(:) !collect the max runtimes across all ranks
       real*8,pointer :: t_pcktmea(:)
       real*8,pointer :: t_pcktmax(:)
+      real*8,pointer :: t_pcktgam(:)  !gamma transport
 c-- flux
       real*8,pointer :: t_fluxtally(:)
 c-- output
@@ -65,16 +74,17 @@ c     ----------------------
       t_mpibcast => registers(:,9)
       t_mpimisc  => registers(:,10)
       t_mpireduc => registers(:,11)
-      t_pcktmin =>  registers(:,12)  !collect the max runtimes across all ranks
-      t_pcktmea =>  registers(:,13)  !collect the mean runtimes across all ranks
-      t_pcktmax =>  registers(:,14)  !collect the min runtimes across all ranks
-      t_fluxtally =>registers(:,15)
-      t_output =>   registers(:,16)
+      t_pcktgam =>  registers(:,12)
+      t_pcktmin =>  registers(:,13)  !collect the max runtimes across all ranks
+      t_pcktmea =>  registers(:,14)  !collect the mean runtimes across all ranks
+      t_pcktmax =>  registers(:,15)  !collect the min runtimes across all ranks
+      t_fluxtally =>registers(:,16)
+      t_output =>   registers(:,17)
       end subroutine timingmod_init
 c
 c
       subroutine timereg(reg,t)
-c     -------------------------
+c     -------------------------!{{{
       implicit none
       real*8,intent(inout) :: reg(4)
       real*8,intent(in) :: t
@@ -86,14 +96,15 @@ c     -------------------------
 * Note that t is single precision (in correspondence with cpu_time)!
 ************************************************************************
       reg(1) = dble(t)
-      reg(2) = reg(2) + dble(t)
+      reg(2) = reg(2) + dble(t)!}}}
       end subroutine timereg
 c
 c
-      subroutine timing_cycle(impi)
+      subroutine timing_cycle(impi,ldummystep)
 c     -------------------------------------------
       implicit none
       integer,intent(in) :: impi
+      logical,intent(in) :: ldummystep
 ************************************************************************
 * reset timestep timers and dump timing output (on master rank only).
 ************************************************************************
@@ -115,10 +126,14 @@ c-- header
          write(4,'("#",30a12)') 't_gasupd','t_eos','t_emitp',
      &   't_opacleak','t_opac','t_bb','t_bf','t_ff',
      &   't_mpibcast','t_mpimisc','t_mpireduc',
-     &   't_pmin','t_pmean','t_pmax','t_fluxtally','t_output'
+     &   't_pgam','t_pmin','t_pmean','t_pmax','t_fluxtally','t_output'
        endif
 c-- body
-       write(4,'(1x,1p,30g12.4)') (registers(2,i),i=1,mreg)
+       if(ldummystep) then
+        write(4,'("#",1p,30g12.4)') (registers(2,i),i=1,mreg)
+       else
+        write(4,'(1x,1p,30g12.4)') (registers(2,i),i=1,mreg)
+       endif
        close(4)
       endif
 c
@@ -138,7 +153,7 @@ c     ------------------------
 c
       tmpi = t_mpibcast(i)+t_mpimisc(i)+t_mpireduc(i)
       taccounted = tmpi+t_setup+t_gasupd(i)+t_opacleak(i)+t_pcktmax(i)+
-     &  t_output(i)
+     &  t_pcktgam(i)+t_output(i)
 c
       write(6,*)
       write(6,*) 'timing results:'
@@ -155,7 +170,7 @@ c
      &  t_mpibcast(i),t_mpimisc(i),t_mpireduc(i)
       write(6,1) 'transport min|max :',t_pcktmin(i),t_pcktmea(i),
      &  t_pcktmax(i)
-      ! write(6,1) 'gamma transport   :',t_pcktgam(i)
+      write(6,1) 'gamma transport   :',t_pcktgam(i)
       write(6,1) 'flux tally        :',t_fluxtally(i)
       write(6,1) 'output            :',t_output(i)
       write(6,1) 'unaccounted       :',t_all - taccounted
@@ -167,7 +182,7 @@ c
 c
 c
       function t_time()
-c     ------------------
+c     ------------------!{{{
       implicit none
       real*8 :: t_time
 ************************************************************************
@@ -187,7 +202,7 @@ c
       t_time = icount*tick
       if(icount<icount_prev) t_time = t_time + tick*imax
       icount_prev = icount
-c
+c!}}}
       end function t_time
 c
       end module timingmod

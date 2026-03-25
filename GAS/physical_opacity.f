@@ -1,7 +1,15 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
-      subroutine physical_opacity
-c     ---------------------------
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
+      subroutine physical_opacity(temp)
+c     ---------------------------------
 c$    use omp_lib
       use physconstmod
       use inputparmod
@@ -14,6 +22,7 @@ c$    use omp_lib
       use miscmod
       use timingmod
       implicit none
+      real*8,intent(in) :: temp(gas_ncell)
 ************************************************************************
 * compute bound-free and bound-bound opacity.
 ************************************************************************
@@ -42,10 +51,8 @@ c-- bbxs
       real*8 :: phi,ocggrnd,wl0,dwl
       real*8 :: expfac(gas_ncell)
       real*8 :: caphelp
-      real*8 :: B_nu
 c-- temporary cap array in the right order
       real*8,allocatable :: cap(:,:) !(gas_ncell,grp_ng*grp_ngs)
-      real*8,allocatable :: emiss(:,:) !(gas_ncell,grp_ng*grp_ngs)
       real*8 :: capp(gas_ncell),capr(gas_ncell)
 c-- thomson scattering
       real*8,parameter :: cthomson = 8d0*pc_pi*pc_e**4/(3d0*pc_me**2
@@ -59,8 +66,6 @@ c
 c-- initialize
       allocate(cap(gas_ncell,ngsub))
       cap = 0d0
-      allocate(emiss(gas_ncell,ngsub)) !emissivity for output
-      emiss = 0d0
 c
 c-- subgridded wavelength
       igs = 1
@@ -78,7 +83,7 @@ c-- subgridded wavelength
       endif
 c
 c-- ion_grndlev helper array
-      hckt = pc_h*pc_c/(pc_kb*gas_temp)
+      hckt = pc_h*pc_c/(pc_kb*temp)
 c
 c-- thomson scattering
       if(in_nothmson) then
@@ -92,7 +97,7 @@ c
 c
 c-- bound-bound
       if(.not. in_nobbopac) then
-       do iz=1,gas_nelem
+       do iz=1,gas_nelem!{{{
         do i=1,gas_ncell
          if(gas_mass(i)<=0d0) cycle
          forall(ii=1:min(iz,ion_el(iz)%ni - 1))
@@ -101,11 +106,10 @@ c-- bound-bound
         enddo !i
        enddo !iz
 c
-c$omp parallel default(none)
-c$omp& private(wl0,i,iz,ii,wl,wlinv,dwl,phi,ocggrnd,expfac,caphelp,
-c$omp&   igs,iigs,dirty)
-c$omp& shared(ngsub,bb_nline,bb_xs,gas_ncell,gas_mass,grndlev,hckt,
-c$omp&   wlsub,cap)
+c$omp parallel
+c$omp& private(wl0,iz,ii,wl,wlinv,dwl,phi,ocggrnd,expfac,caphelp,igs,
+c$omp&   iigs,dirty)
+c$omp& shared(ngsub,gas_mass,grndlev,hckt,wlsub,cap)
        iigs = 0
        dirty = .true.
        phi = 0d0
@@ -148,20 +152,20 @@ c-- evaluate cap
          caphelp = phi*bb_xs(il)%gxs*ocggrnd*
      &     exp(-bb_xs(il)%chilw*hckt(i))*expfac(i)
 !        if(caphelp==0.) write(6,*) 'cap0',cap(i,igs),phi,
-!    &     bb_xs(il)%gxs,ocggrnd,exp(-bb_xs(il)%chilw*hckt(i)),expfac !DEBUG
+!    &     bb_xs(il)%gxs,ocggrnd,exp(-bb_xs(il)%chilw*hckt(i)),expfac
          cap(i,igs) = cap(i,igs) + caphelp
         enddo !i
        enddo !il
 c$omp end do
 c$omp end parallel
-c
+c!}}}
       endif !in_nobbopac
 c
       t1 = t_time()
 c
 c-- bound-free
       if(.not. in_nobfopac) then
-c
+c!{{{
        do iz=1,gas_nelem
         do i=1,gas_ncell
          if(gas_mass(i)<=0d0) cycle
@@ -170,10 +174,10 @@ c
         enddo !i
        enddo !iz
 c
-c$omp parallel do default(none)
+c$omp parallel do
 c$omp& schedule(static)
 c$omp& private(wl,en,ie,xs)
-c$omp& shared(ngsub,gas_ncell,gas_mass,grndlev,wlsub,cap,ion_el)
+c$omp& shared(ngsub,gas_mass,grndlev,wlsub,cap)
        do igs=1,ngsub
         wl = wlsub(igs)  !in cm
         en = pc_h*pc_c/(pc_ev*wl) !photon energy in eV
@@ -191,22 +195,21 @@ c$omp& shared(ngsub,gas_ncell,gas_mass,grndlev,wlsub,cap,ion_el)
 !       write(6,*) cap(:,igs) !DEBUG
        enddo !igs
 c$omp end parallel do
-c
+c!}}}
       endif !in_nobfopac
 c
       t2 = t_time()
 c
 c-- free-free
       if(.not. in_noffopac) then
-c
+c!{{{
 c-- simple variant: nearest data grid point
        hlparr = (gas_natom/gas_vol)**2*gas_nelec
        lwarn = .true.
-c$omp parallel do default(none)
+c$omp parallel do
 c$omp& schedule(static)
-c$omp& private(i,iz,wl,wlinv,u,ru,du,iu,help,gg,rgg,dgg,igg,gff)
-c$omp& shared(ngsub,lwarn,hckt,hlparr,gas_ncell,gas_mass,gas_natomfr,
-c$omp&   wlsub,cap,ff_gff)
+c$omp& private(wl,wlinv,u,ru,du,iu,help,gg,rgg,dgg,igg,gff)
+c$omp& shared(ngsub,lwarn,hckt,hlparr,gas_mass,wlsub,cap)
        do igs=1,ngsub
         wl = wlsub(igs)  !in cm
         wlinv = 1d0/wl  !in cm
@@ -238,12 +241,12 @@ c-- bilinear inter-extrapolation
           if(rgg>ff_ngg) gff = max(gff,1d0)
 c-- cross section
           cap(i,igs) = cap(i,igs) +
-     &      help*gff*iz**2*gas_natomfr(iz,i)
+     &      help*gff*iz**2*gas_natom1fr(iz,i)
          enddo !iz
         enddo !i
        enddo !igs
 c$omp end parallel do
-c
+c!}}}
       endif !in_noffopac
 c
       t3 = t_time()
@@ -265,18 +268,6 @@ c-- then overwrite
 c
 c-- save
       gas_cap = transpose(sngl(cap(:,:grp_ng)))
-c-- LTE emissivity for output, eta = kappa * Planck function
-      do i=1,gas_ncell
-        if(gas_mass(i)<=0d0) cycle
-        do ig=1,grp_ng
-          wl = 0.5d0*(grp_wl(ig+1) + grp_wl(ig))
-          dwl = grp_wl(ig+1) - grp_wl(ig)
-          B_nu = (wl**2/pc_c)*planck(wl,gas_temp(i))
-          emiss(i,ig) = emiss(i,ig) + cap(i,ig) * B_nu
-        enddo !ig
-      enddo !i
-c-- save
-      gas_emiss = transpose(sngl(emiss(:,:grp_ng)))
 c
 c-- sanity check
       j = 0
@@ -311,41 +302,7 @@ c-- refine sanity check
        if(iand(j,8)==0) write(0,*) 'opacity_calc: all cap==inf'
       endif
 c
-c-- sanity check ! emiss
-      j = 0
-      do i=1,gas_ncell
-       if(gas_mass(i)<=0d0) cycle
-       do ig=1,grp_ng
-        if(gas_emiss(ig,i)==0.) j = ior(j,1)
-        if(gas_emiss(ig,i)<0.) j = ior(j,2)
-        if(gas_emiss(ig,i)/=gas_emiss(ig,i)) j = ior(j,4)
-        if(gas_emiss(ig,i)>huge(gas_emiss)) j = ior(j,8)
-       enddo !ig
-      enddo !i
-    ! if(iand(j,1)/=0) write(0,*) 'opacity_calc: some emiss==0'
-      if(iand(j,2)/=0) write(0,*) 'opacity_calc: some emiss<0'
-      if(iand(j,4)/=0) write(0,*) 'opacity_calc: some emiss==NaN'
-      if(iand(j,8)/=0) write(0,*) 'opacity_calc: some emiss==inf'
-c-- refine sanity check
-      if(j>0) then
-       j = 0
-       do i=1,gas_ncell
-        if(gas_mass(i)<=0d0) cycle
-        do ig=1,grp_ng
-         if(gas_emiss(ig,i)/=0.) j = ior(j,1)
-         if(gas_emiss(ig,i)>=0.) j = ior(j,2)
-         if(gas_emiss(ig,i)==gas_emiss(ig,i)) j = ior(j,4)
-         if(gas_emiss(ig,i)<=huge(gas_emiss)) j = ior(j,8)
-        enddo !ig
-       enddo !i
-       if(iand(j,1)==0) write(0,*) 'opacity_calc: all emiss==0'
-       if(iand(j,2)==0) write(0,*) 'opacity_calc: all emiss<0'
-       if(iand(j,4)==0) write(0,*) 'opacity_calc: all emiss==NaN'
-       if(iand(j,8)==0) write(0,*) 'opacity_calc: all emiss==inf'
-      endif
-c
       deallocate(cap)
-      deallocate(emiss)
 c
       t4 = t_time()
 c-- register timing

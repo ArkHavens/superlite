@@ -1,5 +1,13 @@
-*This file is part of SuperLite. SuperLite is released under the terms of the GNU GPLv3, see COPYING.
-*Copyright (c) 2023 Gururaj A. Wagle.  All rights reserved.
+* © 2023. Triad National Security, LLC. All rights reserved.
+* This program was produced under U.S. Government contract 89233218CNA000001 for Los Alamos National
+* Laboratory (LANL), which is operated by Triad National Security, LLC for the U.S. Department of
+* Energy/National Nuclear Security Administration. All rights in the program are reserved by Triad
+* National Security, LLC, and the U.S. Department of Energy/National Nuclear Security Administration.
+* The Government is granted for itself and others acting on its behalf a nonexclusive, paid-up,
+* irrevocable worldwide license in this material to reproduce, prepare. derivative works, distribute
+* copies to the public, perform publicly and display publicly, and to permit others to do so.
+*This file is part of SuperNu.  SuperNu is released under the terms of the GNU GPLv3, see COPYING.
+*Copyright (c) 2013-2022 Ryan T. Wollaeger and Daniel R. van Rossum.  All rights reserved.
       module bbxsmod
 c     --------------
       implicit none
@@ -40,7 +48,7 @@ c
 c
 c
       subroutine read_atom(iz,ii,istat,get_data)
-c     ------------------------------------------
+c     ------------------------------------------!{{{
       use miscmod, only:lcase
       use elemdatamod, only:elem_data
       implicit none
@@ -118,13 +126,13 @@ c
 66    continue
       if(.not. get_data) write(6,*) 'read_atom failed:',iz,ii
       close(4)
-c
+c!}}}
       end subroutine read_atom
 c
 c
 c
       subroutine sort_lines
-c     ---------------------
+c     ---------------------!{{{
       implicit none
 ************************************************************************
 * Sort the bound-bound transitions for wl in order to speed up the
@@ -174,8 +182,7 @@ c-- step 3: rotate old target to new source
        is = it             !next source location
        xs_src = xs_trg     !rotate old target to new source
       enddo
-      deallocate(indx,indx_inv)
-c
+c!}}}
       end subroutine sort_lines
 c
       end module bbxsmod
